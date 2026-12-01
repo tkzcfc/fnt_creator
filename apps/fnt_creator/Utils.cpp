@@ -1,42 +1,45 @@
 ﻿#include "Utils.h"
 #include <sstream>
 #include <iomanip>
+#include <cctype>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
 #include "tinyutf8.h"
 
 std::string stringFormat(const char* format, ...)
 {
-    std::string ret;
-
     va_list args;
     va_start(args, format);
 
-    char tmp[256];
-    int r = _vsnprintf_s(tmp, 255, 256, format, args);
+    va_list argsCopy;
+    va_copy(argsCopy, args);
+    int n = std::vsnprintf(nullptr, 0, format, argsCopy);
+    va_end(argsCopy);
 
-    if (r > 0)
+    std::string ret;
+    if (n > 0)
     {
-        ret = tmp;
-    }
-    else
-    {
-        int n = 512;
-        std::string str;
-        str.resize(n);
-
-        while ((r = _vsnprintf_s(&str[0], n, n, format, args)) < 0)
-        {
-            n *= 2;
-            str.resize(n);
-        }
-
-        ret = str.c_str();
+        ret.resize((size_t)n + 1);
+        std::vsnprintf(&ret[0], ret.size(), format, args);
+        ret.resize((size_t)n);
     }
 
     va_end(args);
 
     return ret;
+}
+
+bool endsWithIgnoreCase(const std::string& str, const std::string& suffix)
+{
+    if (str.size() < suffix.size())
+        return false;
+    return std::equal(suffix.rbegin(), suffix.rend(), str.rbegin(), [](char a, char b) {
+        return std::tolower((unsigned char)a) == std::tolower((unsigned char)b);
+    });
 }
 
 int nextPOT(int x)
@@ -163,11 +166,11 @@ GlyphInfo getGlyphInfo(SkFont font, char32_t codepoint)
     glyphInfo.font = font;
     glyphInfo.x = 0;
     glyphInfo.y = 0;
-    glyphInfo.width = (int)std::ceilf(bounds.width());
-    glyphInfo.height = (int)std::ceilf(bounds.height());
-    glyphInfo.xoffset = (int)std::ceilf(bounds.left());   // 左侧偏移量
-    glyphInfo.yoffset = (int)std::ceilf(bounds.bottom()); // 基线到字符顶部的偏移
-    glyphInfo.xadvance = (int)std::ceilf(width);
+    glyphInfo.width = (int)std::ceil(bounds.width());
+    glyphInfo.height = (int)std::ceil(bounds.height());
+    glyphInfo.xoffset = (int)std::ceil(bounds.left());   // 左侧偏移量
+    glyphInfo.yoffset = (int)std::ceil(bounds.bottom()); // 基线到字符顶部的偏移
+    glyphInfo.xadvance = (int)std::ceil(width);
     glyphInfo.page = 0;
     glyphInfo.chnl = 15;   // 使用所有通道
 

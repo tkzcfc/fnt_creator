@@ -1,6 +1,8 @@
 ﻿#include <fstream>
 #include <sstream>
 #include <iostream>
+#include <cstdlib>
+#include <cstring>
 #include "FntGen.h"
 #include "Editor.h"
 
@@ -153,14 +155,33 @@ int main(int argc, char* const argv[])
     }
     else
     {
-        glfwInit();    
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-        GLFWwindow* window = glfwCreateWindow(1, 1, "", nullptr, nullptr);
-        glfwMakeContextCurrent(window);
-
-        if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
+        // 创建隐藏窗口以获得 OpenGL 上下文（用于 GPU 渲染）
+        // 创建失败时（例如没有显示器）FntGen 会自动使用 CPU 渲染
+        GLFWwindow* window = nullptr;
+        if (glfwInit())
         {
-            std::cerr << "Failed to initialize GLAD" << std::endl;
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#ifdef __APPLE__
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#endif
+            window = glfwCreateWindow(1, 1, "", nullptr, nullptr);
+        }
+
+        if (window)
+        {
+            glfwMakeContextCurrent(window);
+            if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
+            {
+                std::cerr << "Failed to initialize GLAD" << std::endl;
+                glfwMakeContextCurrent(nullptr);
+            }
+        }
+        else
+        {
+            std::cerr << "OpenGL is not available, using CPU rendering" << std::endl;
         }
 
         bool ok = false;
@@ -168,7 +189,8 @@ int main(int argc, char* const argv[])
             FntGen gen;
             ok = gen.run(config);
         }
-        glfwDestroyWindow(window);
+        if (window)
+            glfwDestroyWindow(window);
         glfwTerminate();
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     }

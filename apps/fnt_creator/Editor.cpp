@@ -67,6 +67,10 @@ int Editor::run(const GenerateConfig& config)
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef __APPLE__
+    // macOS 只有在 forward compatible 时才能创建 3.2+ core profile
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#endif
 
     GLFWmonitor* monitor = glfwGetPrimaryMonitor();
     const GLFWvidmode* videoMode = glfwGetVideoMode(monitor);
@@ -382,7 +386,7 @@ void Editor::imguiDraw()
         refresh |= ImGui::Checkbox("use_gpu", &m_config.use_gpu);
 
         char szbuf[2048] = { 0 };
-        strcpy_s(szbuf, m_config.output_file.c_str());
+        std::snprintf(szbuf, sizeof(szbuf), "%s", m_config.output_file.c_str());
         if (ImGui::InputText("output_file", szbuf, sizeof(szbuf)))
             m_config.output_file = szbuf;
 

@@ -2,12 +2,9 @@
 #include "Utils.h"
 #include "Clock.h"
 
-#define NOMINMAX
-
-#define SK_GANESH
-#define SK_GL
+// SK_GANESH / SK_GL 等 skia 宏由 CMake (cmake/Skia.cmake) 统一定义
 #include "include/core/SkSurface.h"
-#include "include/core/Skcanvas.h"
+#include "include/core/SkCanvas.h"
 #include "include/gpu/GrDirectContext.h"
 #include "include/gpu/gl/GrGLInterface.h"
 #include "include/gpu/GrBackendSurface.h"
@@ -17,6 +14,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <assert.h>
+#include <cstdio>
+#include <cstring>
 
 // is_fully_wrapped_mode == false时
 // 开启之后 底部基准线以实际文字对齐，关闭则以文字描边对齐
@@ -31,16 +30,20 @@ FntGen::FntGen()
     m_pageRenderOpenglData.width = 0;
     m_pageRenderOpenglData.height = 0;
 
+    m_context = nullptr;
+
+    // 没有可用的 OpenGL 上下文时（例如无显示器的 Linux 服务器）只使用 CPU 渲染
+    if (glfwGetCurrentContext() == nullptr)
+        return;
+
     auto interface = GrGLMakeNativeInterface();
-    if (!interface) 
+    if (!interface)
     {
         //backup plan. see https://gist.github.com/ad8e/dd150b775ae6aa4d5cf1a092e4713add?permalink_comment_id=4680136#gistcomment-4680136
         interface = GrGLMakeAssembledInterface(nullptr, [](void*, const char name[]) -> GrGLFuncPtr { return glfwGetProcAddress(name); });
     }
     if (interface)
         m_context = GrDirectContext::MakeGL(interface);
-    else
-        m_context = nullptr;
 }
 
 FntGen::~FntGen()
@@ -50,7 +53,7 @@ FntGen::~FntGen()
 bool FntGen::run(const GenerateConfig& config)
 {
     m_outFileName = config.output_file;
-    if (m_outFileName.size() > 4 && _stricmp(m_outFileName.substr(m_outFileName.length() - 4).c_str(), ".fnt") == 0)
+    if (endsWithIgnoreCase(m_outFileName, ".fnt"))
         m_outFileName = m_outFileName.substr(0, m_outFileName.length() - 4);
 
     m_fntInfo.fontSize = config.text_style.font_size;
@@ -616,9 +619,8 @@ bool FntGen::saveFont(const GenerateConfig& config)
     if (m_isEditorMode)
         return true;
 
-    FILE* f;
-    errno_t e = fopen_s(&f, stringFormat("%s.fnt", m_outFileName.c_str()).c_str(), "wb");
-    if (e != 0 || f == 0)
+    FILE* f = std::fopen(stringFormat("%s.fnt", m_outFileName.c_str()).c_str(), "wb");
+    if (f == nullptr)
     {
         std::cerr << "failed to open file: " << m_outFileName;
         return false;

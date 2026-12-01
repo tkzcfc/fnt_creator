@@ -1,0 +1,83 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: macos-arm64
+            os: macos-latest
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64
+          - name: macos-x64
+            os: macos-latest
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=x86_64
+            cross: true
+          - name: windows-x64
+            os: windows-latest
+            cmake_args: -A x64
+          - name: windows-arm64
+            os: windows-latest
+            cmake_args: -A ARM64
+            cross: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl-dev libfontconfig-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+
+      - name: Cache skia
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/skia_pack-subbuild/skia_pack-populate-prefix/src
+          key: skia-m116-47d3027-1-${{ matrix.name }}
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure
+        if: runner.os != 'Linux'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      # 用示例配置实际生成一次字体（交叉编译的目标无法在当前机器上运行）
+      - name: Smoke test
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: |
+          exe="$PWD/build/Bin/Release/fnt_creator"
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          cd example
+          rm -f out.fnt out.png
+          "$exe" config.json
+          test -s out.fnt
+          test -s out.png
+          head -n 3 out.fnt
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnt_creator-${{ matrix.name }}
+          path: |
+            build/Bin/Release/fnt_creator
+            build/Bin/Release/fnt_creator.exe
+          if-no-files-found: error

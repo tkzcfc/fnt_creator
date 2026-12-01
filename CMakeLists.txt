@@ -1,11 +1,17 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.24)
 
-project(fnt_creator)
+project(fnt_creator C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# 预编译 skia 使用静态 CRT (/MT, Release)，所有目标必须一致，Debug 也不能用 /MTd
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
 set(OutBinDir ${CMAKE_BINARY_DIR}/Bin)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${OutBinDir}/$<CONFIG>")
@@ -13,61 +19,73 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${OutBinDir}/$<CONFIG>")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${OutBinDir}/$<CONFIG>")
 set(CMAKE_VS_DEBUGGER_WORKING_DIRECTORY "${OutBinDir}/$<CONFIG>")
 
-# 添加glfw库
-add_subdirectory(3rd/glfw)
-# refskia
-add_subdirectory(3rd/refskia)
-# asyncplusplus
-add_subdirectory(3rd/asyncplusplus)
+# ---- 第三方库 ----
+# asyncplusplus 的 cmake_minimum_required 太旧，CMake 4 需要这个才能配置
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
-# 设置编译条件
-if(MSVC)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /W4 /MTd")
-else()
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wpedantic -std=c++11")
-    if(NOT WIN32)
-        set(GLAD_LIBRARIES dl)
-    endif()
+# glfw
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+# 使用上面设置的 CMAKE_MSVC_RUNTIME_LIBRARY，而不是 glfw 自己的设置
+set(USE_MSVC_RUNTIME_LIBRARY_DLL ON CACHE BOOL "" FORCE)
+# Linux 默认只编译 X11 后端（Wayland 桌面通过 XWayland 运行），需要时可 -DGLFW_BUILD_WAYLAND=ON
+set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "Build support for Wayland")
+add_subdirectory(3rd/glfw)
+
+# asyncplusplus 编译为静态库，生成的程序不依赖额外的动态库
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory(3rd/asyncplusplus)
+# asyncplusplus 在非 MSVC 下硬编码了 -std=c++11，但 task.h 已改为使用 C++17 的 std::invoke_result_t
+get_target_property(_async_opts Async++ COMPILE_OPTIONS)
+if(_async_opts)
+    list(REMOVE_ITEM _async_opts -std=c++11)
+    set_target_properties(Async++ PROPERTIES COMPILE_OPTIONS "${_async_opts}")
 endif()
 
-# 包含头文件的目录
-include_directories(
+# skia（构建时自动下载预编译包）
+include(cmake/Skia.cmake)
+
+# ---- vendors ----
+set(VENDORS_SOURCES
+    3rd/glad/src/glad.c
+    3rd/imgui/imgui.cpp
+    3rd/imgui/imgui_demo.cpp
+    3rd/imgui/imgui_draw.cpp
+    3rd/imgui/imgui_tables.cpp
+    3rd/imgui/imgui_widgets.cpp
+    3rd/imgui/backends/imgui_impl_glfw.cpp
+    3rd/imgui/backends/imgui_impl_opengl3.cpp
+)
+source_group("vendors" FILES ${VENDORS_SOURCES})
+
+############################################# fnt_creator #############################################
+set(APP_NAME fnt_creator)
+
+file(GLOB APP_SOURCES CONFIGURE_DEPENDS
+    apps/fnt_creator/*.h
+    apps/fnt_creator/*.cpp
+)
+
+add_executable(${APP_NAME} ${APP_SOURCES} ${VENDORS_SOURCES})
+
+target_include_directories(${APP_NAME} PRIVATE
     3rd/glad/include/
-    3rd/glfw/include/
     3rd/glm/
     3rd/stb/
     3rd/imgui/
     3rd/imgui/backends/
 )
 
-# 收集项目文件
-file(
-    GLOB VENDORS_SOURCES 
-    3rd/glad/src/glad.c
-    3rd/imgui/backends/imgui_impl_glfw.cpp
-    3rd/imgui/backends/imgui_impl_opengl3.cpp
-    3rd/imgui/imgui*.cpp
-)
+target_link_libraries(${APP_NAME} PRIVATE glfw skia Async++)
 
-# 添加文件分组
-source_group("vendors" FILES ${VENDORS_SOURCES})
-
-
-############################################# fnt_creator #############################################
-set(APP_NAME fnt_creator)
-
-file(GLOB APP_SOURCES
-    apps/fnt_creator/*.h
-    apps/fnt_creator/*.cpp
-)
-
-# 链接可执行文件
-add_executable(${APP_NAME} ${APP_SOURCES} ${VENDORS_SOURCES})
-
-# 链接库
-target_link_libraries(${APP_NAME} glfw refskia Async++ ${GLAD_LIBRARIES})
+if(MSVC)
+    target_compile_options(${APP_NAME} PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(${APP_NAME} PRIVATE -Wall -Wextra)
+endif()
 
 set_target_properties(${APP_NAME} PROPERTIES
     FOLDER "apps"
 )
-

@@ -4,6 +4,9 @@
 
 std::string stringFormat(const char* format, ...);
 
+// 不区分大小写判断 str 是否以 suffix 结尾
+bool endsWithIgnoreCase(const std::string& str, const std::string& suffix);
+
 int nextPOT(int x);
 
 std::string getBasename(const std::string& path);
