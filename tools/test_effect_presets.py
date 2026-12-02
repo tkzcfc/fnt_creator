@@ -23,7 +23,7 @@ from cocos_layout_sim import ink_box, parse_fnt, read_png
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PRESETS = ROOT / 'example' / 'presets'
+PRESETS = ROOT / 'resources' / 'presets'
 COLOR = re.compile(r'#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\Z')
 STYLE_FIELDS = {
     'font_size', 'color', 'blend_mode', 'shadows', 'effect', 'background_color',
