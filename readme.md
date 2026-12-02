@@ -10,8 +10,13 @@
 
 ## 编辑模式
 
-- 「保存」写回打开的配置文件（会重新排版成标准 JSON，不认识的字段会被去掉），「另存为」可以填写新路径。
-- 「导出 fnt」生成所有页的 fnt 和 png。编辑器里 `output_file` 是相对路径时，相对于配置文件所在目录。
+- 工作区采用固定布局：顶部为保存、导出、渲染设备和语言选择；左侧导航分为文字与字体、外观效果、效果预设、字距行距、图集设置、导出和高级设置；底部显示实际渲染设备、图集尺寸、字形数和耗时。
+- 右侧可切换「双预览 / 图集 / 排版」。拖动参数面板右侧或两个预览之间的分隔条可调整大小。图集支持滚轮缩放、拖动平移、双击适应和 1:1 显示；排版中的辅助线和背景可在「选项」中调整。
+- 顶部「语言」支持简体中文和 English，即时切换。语言、面板宽度和预览布局独立保存在系统用户配置目录（Windows：`%APPDATA%/FntCreator/editor.json`，macOS：`~/Library/Application Support/FntCreator/editor.json`，Linux：`$XDG_CONFIG_HOME/fnt_creator/editor.json` 或 `~/.config/fnt_creator/editor.json`）。
+- 顶部「渲染设备」可手动选择 CPU 或 GPU / OpenGL，同时作用于预览和导出，保存项目时写入 `use_gpu`。GPU 不可用时禁用 GPU 选项；已有项目选择了 GPU 时保留设置并自动使用 CPU。图集超出 GPU 尺寸限制也会回退到 CPU，底部会显示实际使用的设备。
+
+- 「保存」（Ctrl / Cmd + S）写回打开的配置文件（会重新排版成标准 JSON，不认识的字段会被去掉），「另存为」（Ctrl / Cmd + Shift + S）可以填写新路径。
+- 顶部「导出字体」或导出模块中的「导出 FNT + PNG」生成所有页的 fnt 和 png。编辑器里 `output_file` 是相对路径时，相对于配置文件所在目录。
 - 效果预设：程序目录和配置文件目录下 `presets/` 里的 json。应用预设只替换 `text_style`，不改页面、字体和输出设置。「把当前效果保存为预设」保存到配置文件目录的 `presets/`。
 - 可以把 ttf / otf / ttc 文件拖进窗口，加到当前页的字体列表。
 - 界面字体按平台查找系统中文字体（Windows：msyh / simhei，macOS：PingFang / STHeiti，Linux：Noto Sans CJK / 文泉驿微米黑），也可以用环境变量 `FNT_CREATOR_UI_FONT` 指定字体文件。找不到中文字体时界面显示英文。

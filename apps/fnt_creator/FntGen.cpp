@@ -13,7 +13,6 @@
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <assert.h>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -33,6 +32,14 @@ FntGen::FntGen()
     // 没有可用的 OpenGL 上下文时（例如无显示器的 Linux 服务器）只使用 CPU 渲染
     if (glfwGetCurrentContext() == nullptr)
         return;
+
+#if defined(SK_ASSUME_GL_ES) && SK_ASSUME_GL_ES
+    // 部分预编译 Skia 仅支持 GLES。桌面 OpenGL 可能创建出非空 context，
+    // 却无法包装 render target；提前排除，避免将其显示为可用 GPU。
+    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    if (!version || std::strncmp(version, "OpenGL ES", 9) != 0)
+        return;
+#endif
 
     auto interface = GrGLMakeNativeInterface();
     if (!interface)
@@ -452,10 +459,7 @@ bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
         // 将纹理附加到 FBO
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
 
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            printf("Failed to create framebuffer.\n");
-            return false;
-        }
+        const bool framebufferComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 
         GrGLFramebufferInfo framebufferInfo;
         framebufferInfo.fFBOID = fbo; // assume default framebuffer
@@ -468,39 +472,50 @@ bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
             0, // sample count
             0, // stencil bits
             framebufferInfo);
-        auto surface = SkSurfaces::WrapBackendRenderTarget(m_context.get(), backendRenderTarget, kTopLeft_GrSurfaceOrigin, colorType, nullptr, nullptr);
-        assert(surface != nullptr);
-
-        auto canvas = surface->getCanvas();
-        drawGlyphs(config, page, canvas);
-        surface->flushAndSubmit();
-
-        if (m_isEditorMode)
+        auto surface = framebufferComplete
+            ? SkSurfaces::WrapBackendRenderTarget(m_context.get(), backendRenderTarget, kTopLeft_GrSurfaceOrigin, colorType, nullptr, nullptr)
+            : nullptr;
+        if (!surface)
         {
-            m_pageRenderOpenglData.texture_id = texture;
-            m_pageRenderOpenglData.width = page.width;
-            m_pageRenderOpenglData.height = page.height;
+            std::cerr << "GPU render target unavailable, using CPU rendering" << std::endl;
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteTextures(1, &texture);
             glDeleteFramebuffers(1, &fbo);
+            useGPU = false;
         }
         else
         {
-            SkImageInfo imageInfo = SkImageInfo::Make(page.width, page.height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-            SkBitmap bitmap;
-            bitmap.allocPixels(imageInfo, imageInfo.minRowBytes());
+            auto canvas = surface->getCanvas();
+            drawGlyphs(config, page, canvas);
+            surface->flushAndSubmit();
 
-            if (!surface->readPixels(bitmap, 0, 0)) 
+            if (m_isEditorMode)
             {
-                std::cerr << "readPixels failed" << std::endl;
-                return false;
+                m_pageRenderOpenglData.texture_id = texture;
+                m_pageRenderOpenglData.width = page.width;
+                m_pageRenderOpenglData.height = page.height;
+                glDeleteFramebuffers(1, &fbo);
             }
+            else
+            {
+                SkImageInfo imageInfo = SkImageInfo::Make(page.width, page.height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+                SkBitmap bitmap;
+                bitmap.allocPixels(imageInfo, imageInfo.minRowBytes());
 
-            glDeleteTextures(1, &texture);
-            texture = 0;
-            glDeleteFramebuffers(1, &fbo);
-            return saveBitmapToFile(page.fileName, bitmap);
+                if (!surface->readPixels(bitmap, 0, 0))
+                {
+                    std::cerr << "readPixels failed" << std::endl;
+                    return false;
+                }
+
+                glDeleteTextures(1, &texture);
+                texture = 0;
+                glDeleteFramebuffers(1, &fbo);
+                return saveBitmapToFile(page.fileName, bitmap);
+            }
         }
     }
-    else
+    if (!useGPU)
     {
         std::cout << "Rendering with CPU" << std::endl;
 

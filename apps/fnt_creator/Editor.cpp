@@ -113,7 +113,13 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "fnt_creator", NULL, NULL);
+    // 首次启动适应屏幕工作区，避免小屏幕上操作按钮落到窗口外。
+    int workX = 0, workY = 0, workWidth = 1600, workHeight = 1000;
+    if (GLFWmonitor* monitor = glfwGetPrimaryMonitor())
+        glfwGetMonitorWorkarea(monitor, &workX, &workY, &workWidth, &workHeight);
+    const int windowWidth = std::min(1440, std::max(1040, workWidth - 64));
+    const int windowHeight = std::min(900, std::max(680, workHeight - 64));
+    GLFWwindow* window = glfwCreateWindow(windowWidth, windowHeight, "FNT Creator", NULL, NULL);
     if (window == NULL)
     {
         std::cerr << "Failed to create GLFW window" << std::endl;
@@ -122,7 +128,7 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     }
     m_window = window;
 
-    glfwSetWindowSizeLimits(window, 200, 150, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    glfwSetWindowSizeLimits(window, 1040, 680, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable vsync
     glfwSetWindowUserPointer(window, this);
@@ -143,11 +149,14 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     const char* glsl_version = "#version 330";
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::StyleColorsDark();
+    setupTheme();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     setupFonts(contentScale);
+    loadPreferences();
 
     m_texture = std::make_unique<Texture>();
     m_gen = std::make_unique<FntGen>();
@@ -157,14 +166,14 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
         ensureGlyphs(page.text);
     refreshPresets();
 
-    const ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
+    const ImVec4 clear_color = ImVec4(0.055f, 0.067f, 0.09f, 1.0f);
     std::string windowTitle;
 
     while (!glfwWindowShouldClose(window))
     {
         rebuildFontsIfNeeded();
 
-        std::string title = "fnt_creator";
+        std::string title = "FNT Creator";
         if (!m_configPath.empty())
             title += " - " + pathToUtf8(m_configPath);
         if (m_dirty)
@@ -202,6 +211,8 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
         m_fntRenderTask.wait();
     if (m_exporting && m_exportTask.valid())
         m_exportTask.wait();
+
+    savePreferences();
 
     m_gen = nullptr;
     m_exportGen = nullptr;
@@ -334,7 +345,7 @@ void Editor::ensureGlyphs(const char* text)
 
 const char* Editor::tr(const char* zh, const char* en)
 {
-    if (!m_chinese)
+    if (!m_useChinese || !m_chinese)
         return en;
     ensureGlyphs(zh);
     return zh;
@@ -449,6 +460,7 @@ void Editor::takeRenderResult()
 
     RenderResult result;
     result.page = m_renderingPage;
+    result.usedGPU = data.texture_id != 0;
     result.failedFonts = m_gen->getFailedFonts();
 
     const FntPage* page = nullptr;
@@ -500,6 +512,8 @@ void Editor::takeRenderResult()
         }
     }
 
+    if (result.valid && (result.width != m_result.width || result.height != m_result.height || result.page != m_result.page))
+        m_atlasNeedFit = true;
     m_result = std::move(result);
 }
 

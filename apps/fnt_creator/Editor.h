@@ -24,6 +24,16 @@ struct PresetFile
 };
 AJSON(PresetFile, text_style);
 
+// 应用偏好与字体项目配置独立保存。
+struct EditorPreferences
+{
+	std::string language;
+	float inspectorWidth = 420.0f;
+	float atlasRatio = 0.48f;
+	int workspaceView = 0;
+};
+AJSON(EditorPreferences, language, inspectorWidth, atlasRatio, workspaceView);
+
 class Editor
 {
 public:
@@ -46,7 +56,7 @@ private:
 	// 字体里缺少 text 中的字时，记下来在下一帧重建字体图集
 	void ensureGlyphs(const char* text);
 	void ensureGlyphs(const std::string& text) { ensureGlyphs(text.c_str()); }
-	// 有中文字体时返回中文，否则返回英文
+	// 根据用户选择返回中文或英文；字体能力独立管理
 	const char* tr(const char* zh, const char* en);
 
 	// ---- 生成和预览 (Editor.cpp) ----
@@ -78,6 +88,15 @@ private:
 	// ---- 界面 (EditorUI.cpp) ----
 
 	void imguiDraw();
+	void setupTheme();
+	void loadPreferences();
+	void savePreferences();
+	void setLanguage(bool chinese);
+	void drawApplicationHeader();
+	void drawNavigation();
+	void drawWorkspace();
+	void drawStatusBar();
+	void drawRenderSelector();
 	void drawSettingsWindow();
 	void drawFileSection();
 	void drawSaveAsPopup();
@@ -91,7 +110,7 @@ private:
 	void drawAtlasView();
 	void drawAtlasToolbar();
 	void drawPreviewWindow();
-	// 图集视图可用的区域（设置窗口右边的部分）
+	// 图集画布的实际可用区域
 	void atlasViewRect(ImVec2& min, ImVec2& max) const;
 	void fitAtlasToView(bool allowEnlarge);
 	void setAtlasZoom(float zoom, const ImVec2& anchor);
@@ -112,7 +131,12 @@ private:
 	bool m_dirty = false;
 
 	// 界面字体
-	bool m_chinese = false;
+	bool m_chinese = false; // 当前字体是否支持中文，与界面语言无关
+	bool m_useChinese = true;
+	EditorPreferences m_preferences;
+	std::filesystem::path m_preferencesPath;
+	enum class Section { Content, Style, Presets, Spacing, Atlas, Export, Advanced };
+	Section m_section = Section::Content;
 	std::filesystem::path m_uiFontPath;
 	int m_uiFontNo = 0;
 	float m_uiFontSize = 16.0f;
@@ -143,6 +167,7 @@ private:
 	{
 		// 图集里有字
 		bool valid = false;
+		bool usedGPU = false;
 		int page = 0;
 		int width = 0;
 		int height = 0;
@@ -159,8 +184,9 @@ private:
 	// 图集左上角相对视图中心的偏移（屏幕坐标）
 	ImVec2 m_atlasPan = ImVec2(0.0f, 0.0f);
 	bool m_atlasNeedFit = true;
-	bool m_atlasPanning = false;
-	float m_settingsRight = 0.0f;
+	ImVec2 m_atlasViewMin;
+	ImVec2 m_atlasViewMax;
+	bool m_preferencesChanged = false;
 
 	// 排版预览
 	std::string m_previewText;
@@ -169,7 +195,7 @@ private:
 	bool m_previewShowBaseline = true;
 	bool m_previewShowLineHeight = true;
 	bool m_previewShowBoxes = false;
-	float m_previewBgColor[3] = { 0.2f, 0.2f, 0.2f };
+	float m_previewBgColor[3] = { 0.075f, 0.09f, 0.12f };
 	int m_previewSelected = -1;
 	uint32_t m_previewSelectedId = 0;
 

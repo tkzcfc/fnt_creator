@@ -153,7 +153,7 @@ bool Editor::imguiColor(const char* label, std::string* color)
     SkColor skColor = stringToSkColor(*color);
 
     float vcolor[] = { SkColorGetR(skColor) / 255.0f, SkColorGetG(skColor) / 255.0f, SkColorGetB(skColor) / 255.0f, SkColorGetA(skColor) / 255.0f };
-    if (ImGui::ColorEdit4(label, vcolor, ImGuiColorEditFlags_AlphaBar))
+    if (ImGui::ColorEdit4(label, vcolor, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_DisplayHex))
     {
         *color = rgbaToHex((int)std::lround(vcolor[0] * 255), (int)std::lround(vcolor[1] * 255), (int)std::lround(vcolor[2] * 255), (int)std::lround(vcolor[3] * 255));
         return true;
@@ -174,7 +174,7 @@ bool Editor::imguiBlendMode(const char* label, std::string* mode)
 
     std::string preview;
     if (index >= 0)
-        preview = m_chinese ? stringFormat("%s %s", kBlendModes[index].value, tr(kBlendModes[index].zh, "")) : kBlendModes[index].value;
+        preview = m_useChinese ? stringFormat("%s %s", kBlendModes[index].value, tr(kBlendModes[index].zh, "")) : kBlendModes[index].value;
     else if (mode->empty() || *mode == "Default")
         preview = defaultName;
     else
@@ -190,7 +190,7 @@ bool Editor::imguiBlendMode(const char* label, std::string* mode)
         }
         for (int i = 0; i < IM_ARRAYSIZE(kBlendModes); ++i)
         {
-            std::string name = m_chinese ? stringFormat("%s %s", kBlendModes[i].value, tr(kBlendModes[i].zh, "")) : kBlendModes[i].value;
+            std::string name = m_useChinese ? stringFormat("%s %s", kBlendModes[i].value, tr(kBlendModes[i].zh, "")) : kBlendModes[i].value;
             if (ImGui::Selectable(name.c_str(), i == index))
             {
                 *mode = kBlendModes[i].value;
@@ -319,7 +319,6 @@ bool Editor::imguiTextEffect(const char* id, TextEffect& effect)
             gradient.end = Position(0.5f, 0.0f);
             refresh = true;
         }
-        ImGui::SameLine();
         if (ImGui::SmallButton(tr("左→右", "Left to right")))
         {
             gradient.begin = Position(0.0f, 0.5f);
@@ -413,118 +412,60 @@ bool Editor::imguiTextShadows(const char* id, std::vector<TextShadow>& shadows)
 // 设置窗口
 // ---------------------------------------------------------------------------
 
-void Editor::imguiDraw()
-{
-    drawAtlasView();
-    drawSettingsWindow();
-    drawAtlasToolbar();
-    drawPreviewWindow();
-}
-
 void Editor::drawSettingsWindow()
 {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float fontSize = ImGui::GetFontSize();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 10.0f, viewport->WorkPos.y + 10.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(fontSize * 30.0f, viewport->WorkSize.y - 20.0f), ImGuiCond_FirstUseEver);
-
-    if (!ImGui::Begin(tr("设置###settings", "Settings###settings")))
-    {
-        m_settingsRight = 0.0f;
-        ImGui::End();
-        return;
-    }
-    m_settingsRight = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x;
-
-    ImGui::PushItemWidth(fontSize * 13.0f);
-
-    drawFileSection();
-    drawSaveAsPopup();
-    drawPresetSection();
-
+    const char* zh[] = { "文字与字体", "外观效果", "效果预设", "字距与行距", "图集设置", "导出设置", "高级设置" };
+    const char* en[] = { "Content & fonts", "Appearance", "Effect presets", "Character spacing", "Atlas settings", "Export settings", "Advanced settings" };
+    const char* zhDesc[] = { "编辑字符内容与字体回退顺序。", "调整填充、描边、渐变和阴影。", "复用风格，或保存当前文字效果。", "控制字形步进与全局行高度。", "调整图集尺寸、间隔和留白。", "设置输出位置，生成 FNT 与 PNG。", "配置混合模式与字形调试选项。" };
+    const char* enDesc[] = { "Characters and font fallback order.", "Fill, outlines, gradients and shadows.", "Apply a style or save your own preset.", "Glyph advance and global line height.", "Texture size, cell spacing and padding.", "Output location for FNT and PNG files.", "Blend modes and glyph diagnostics." };
+    const int section = (int)m_section;
+    ImGui::TextUnformatted(tr(zh[section], en[section]));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", tr(zhDesc[section], enDesc[section]));
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    // 每个功能保存自己的滚动位置，长面板不会挤走导航与预览。
+    ImGui::PushID(section);
+    ImGui::BeginChild("##section_content", ImVec2(0, 0));
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.51f);
     bool refresh = false;
     bool styleRefresh = false;
-
-    if (ImGui::CollapsingHeader(tr("文字和字体", "Text and fonts"), ImGuiTreeNodeFlags_DefaultOpen))
+    switch (m_section)
     {
+    case Section::Content:
         drawTextSection(refresh);
         ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
         drawFontSection(refresh);
+        break;
+    case Section::Style: drawStyleSection(styleRefresh); break;
+    case Section::Presets: drawPresetSection(); break;
+    case Section::Spacing: drawLayoutSection(refresh); break;
+    case Section::Atlas: drawAtlasSettingsSection(refresh); break;
+    case Section::Export: drawFileSection(); break;
+    case Section::Advanced: drawAdvancedSection(refresh, styleRefresh); break;
     }
-    if (ImGui::CollapsingHeader(tr("效果", "Effects"), ImGuiTreeNodeFlags_DefaultOpen))
-        drawStyleSection(styleRefresh);
-    if (ImGui::CollapsingHeader(tr("字距和行距", "Spacing"), ImGuiTreeNodeFlags_DefaultOpen))
-        drawLayoutSection(refresh);
-    if (ImGui::CollapsingHeader(tr("图集", "Atlas")))
-        drawAtlasSettingsSection(refresh);
-    if (ImGui::CollapsingHeader(tr("高级", "Advanced")))
-        drawAdvancedSection(refresh, styleRefresh);
-
     if (styleRefresh)
     {
-        // 手动修改了效果，不再是某个预设
         m_currentPreset = -1;
         m_styleBeforePreset.reset();
         refresh = true;
     }
-    if (refresh)
-        markChanged();
-
+    if (refresh) markChanged();
     ImGui::PopItemWidth();
-    ImGui::End();
+    ImGui::EndChild();
+    ImGui::PopID();
 }
 void Editor::drawFileSection()
 {
-    ImGuiIO& io = ImGui::GetIO();
-
-    // 状态
-    if (m_fntRenderBusy || m_needReRender)
-        ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.2f, 1.0f), "%s", tr("生成中…", "Rendering..."));
-    else
-        ImGui::TextColored(ImVec4(0.3f, 0.85f, 0.3f, 1.0f), "%s", tr("就绪", "Ready"));
-    if (m_result.valid)
-    {
-        ImGui::SameLine();
-        ImGui::TextDisabled(tr("图集 %d×%d，%d 个字，用时 %.0f ms", "atlas %dx%d, %d glyphs, %.0f ms"),
-            m_result.width, m_result.height, (int)m_result.glyphs.size(), m_lastRenderSeconds * 1000.0);
-    }
-
-    // 配置文件
-    if (m_configPath.empty())
-    {
-        ImGui::TextDisabled("%s", tr("配置文件：（未保存）", "Config file: (not saved)"));
-    }
-    else
-    {
-        const std::string path = pathToUtf8(m_configPath);
-        ensureGlyphs(path);
-        ImGui::TextDisabled(tr("配置文件：%s", "Config file: %s"), pathToUtf8(m_configPath.filename()).c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", path.c_str());
-    }
-
-    const bool ctrl = io.KeyCtrl || io.KeySuper;
-    const bool saveShortcut = ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false);
-    if (ImGui::Button(m_dirty ? tr("保存 *", "Save *") : tr("保存", "Save")) || saveShortcut)
-    {
-        if (m_configPath.empty())
-            m_openSaveAs = true;
-        else
-            saveConfigTo(m_configPath);
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tr("写回打开的配置文件（Ctrl+S）。会按标准 JSON 格式重新排版，不认识的字段会被去掉。", "Write back to the opened config file (Ctrl+S). The file is reformatted and unknown fields are dropped."));
-    ImGui::SameLine();
-    if (ImGui::Button(tr("另存为…", "Save as...")))
-        m_openSaveAs = true;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(m_exporting);
-    if (ImGui::Button(m_exporting ? tr("导出中…", "Exporting...") : tr("导出 fnt", "Export fnt")))
-        startExport();
-    ImGui::EndDisabled();
-    helpMarker("用当前配置生成所有页的 fnt 和 png，写到「输出文件」。结果和命令行 fnt_creator config.json 相同。",
-               "Generate the fnt and png files of all pages into the output file, same as the command line.");
-
+    const std::string project = m_configPath.empty() ? tr("尚未保存项目", "Project has not been saved") : pathToUtf8(m_configPath);
+    ensureGlyphs(project);
+    ImGui::TextDisabled("%s", tr("项目文件", "PROJECT FILE"));
+    ImGui::TextWrapped("%s", project.c_str());
+    ImGui::Spacing();
     // 输出文件
     if (ImGui::InputText(tr("输出文件", "Output file"), &m_config.output_file))
         markChanged(false);
@@ -535,21 +476,26 @@ void Editor::drawFileSection()
     {
         const std::string resolved = pathToUtf8(resolveOutputPath());
         ensureGlyphs(resolved);
-        ImGui::TextDisabled(tr("将导出到：%s", "Exports to: %s"), resolved.c_str());
+        ImGui::TextWrapped(tr("将导出到：%s", "Exports to: %s"), resolved.c_str());
     }
     if (m_config.pages.size() > 1)
     {
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.2f, 1.0f), tr("共 %d 页：Cocos 只支持单页的 fnt", "%d pages: Cocos only supports single-page fnt files"), (int)m_config.pages.size());
     }
 
-    if (!m_message.empty())
-    {
-        ensureGlyphs(m_message);
-        ImGui::PushStyleColor(ImGuiCol_Text, m_messageError ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f) : ImVec4(0.6f, 0.85f, 1.0f, 1.0f));
-        ImGui::TextWrapped("%s", m_message.c_str());
-        ImGui::PopStyleColor();
-    }
+    ImGui::Spacing();
     ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("导出内容", "OUTPUT"));
+    ImGui::BulletText("%s", tr("FNT 字形数据与 PNG 图集", "FNT glyph data and PNG textures"));
+    ImGui::BulletText("%s", tr("包含项目中的所有页面", "Includes all project pages"));
+    ImGui::TextWrapped("%s", tr("导出使用顶部选择的渲染设备。预览仅显示当前页，导出会生成所有页面。", "Export uses the renderer selected above and generates every project page."));
+    ImGui::Spacing();
+    ImGui::BeginDisabled(m_exporting);
+    if (ImGui::Button(m_exporting ? tr("导出中…", "Exporting...") : tr("导出 FNT + PNG", "Export FNT + PNG"), ImVec2(-FLT_MIN, 0)))
+        startExport();
+    ImGui::EndDisabled();
+
 }
 
 void Editor::drawSaveAsPopup()
@@ -612,9 +558,6 @@ void Editor::drawSaveAsPopup()
 
 void Editor::drawPresetSection()
 {
-    if (!ImGui::CollapsingHeader(tr("效果预设", "Effect presets"), ImGuiTreeNodeFlags_DefaultOpen))
-        return;
-
     const char* preview = m_currentPreset >= 0 && m_currentPreset < (int)m_presets.size()
         ? m_presets[m_currentPreset].name.c_str()
         : tr("（选择预设）", "(choose a preset)");
@@ -659,14 +602,13 @@ void Editor::drawPresetSection()
     if (ImGui::InputTextWithHint("##preset_name", tr("预设名称", "Preset name"), &m_newPresetName))
         m_presetOverwritePending = false;
     ensureGlyphs(m_newPresetName);
-    ImGui::SameLine();
     if (ImGui::Button(tr("把当前效果保存为预设", "Save current effect as preset")))
         saveCurrentAsPreset(false);
     const std::string saveDir = pathToUtf8(presetSaveDir());
     ensureGlyphs(saveDir);
     helpMarker("把当前的文字效果（text_style）保存到 presets/ 目录。打开了配置文件时保存到配置文件所在目录，否则保存到程序目录。",
                "Save the current text_style into presets/ next to the config file (or next to the program when no file is open).");
-    ImGui::TextDisabled(tr("保存到：%s", "Saves to: %s"), saveDir.c_str());
+    ImGui::TextWrapped(tr("保存到：%s", "Saves to: %s"), saveDir.c_str());
 
     if (m_presetOverwritePending)
     {
@@ -715,7 +657,6 @@ void Editor::drawTextSection(bool& refresh)
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
     if (ImGui::Button(tr("添加页", "Add page")))
     {
         pages.push_back(PageConfig());
@@ -811,7 +752,7 @@ void Editor::drawFontSection(bool& refresh)
         ImGui::EndDisabled();
         ImGui::SameLine();
         ensureGlyphs(fonts[i]);
-        ImGui::SetNextItemWidth(-fontSize * 3.5f);
+        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(tr("删除", "Remove")).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x));
         refresh |= ImGui::InputText("##font", &fonts[i]);
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("删除", "Remove")))
@@ -954,16 +895,10 @@ void Editor::drawAdvancedSection(bool& refresh, bool& styleRefresh)
 {
     auto& style = m_config.text_style;
 
-    refresh |= ImGui::Checkbox(tr("使用 GPU 渲染", "Use GPU"), &m_config.use_gpu);
-    helpMarker("有 OpenGL 时用 GPU 渲染，否则用 CPU 渲染。编辑器里 GPU 渲染在主线程执行，图集很大时修改参数会短暂卡住界面；CPU 渲染在后台线程执行，界面不会卡，但通常更慢。",
-               "Render with OpenGL when available. In the editor GPU rendering runs on the main thread and may stall the UI for large atlases; CPU rendering runs in the background.");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", m_gen && m_gen->supportGPU() ? tr("（GPU 可用）", "(GPU available)") : tr("（GPU 不可用，使用 CPU）", "(no GPU, using CPU)"));
-
     styleRefresh |= imguiColor(tr("图集背景色", "Background"), &style.background_color);
     helpMarker("图集背景色，#RRGGBBAA，默认透明。", "Atlas background color, #RRGGBBAA. Transparent by default.");
 
-    if (ImGui::SliderFloat(tr("描边画笔倍数", "Outline render scale"), &style.outline_thickness_render_scale, 0.5f, 4.0f, "%.2f"))
+    if (ImGui::SliderFloat(tr("描边画笔倍数", "Outline scale"), &style.outline_thickness_render_scale, 0.5f, 4.0f, "%.2f"))
     {
         style.outline_thickness_render_scale = std::max(style.outline_thickness_render_scale, 0.01f);
         styleRefresh = true;
@@ -998,10 +933,10 @@ void Editor::drawAdvancedSection(bool& refresh, bool& styleRefresh)
     if (m_config.is_draw_debug)
     {
         ImGui::Indent();
-        refresh |= ImGui::Checkbox(tr("整格（含格子留白）", "Whole cell"), &m_config.is_debug_draw_glyph_all_area);
+        refresh |= ImGui::Checkbox(tr("整格（含留白）", "Cell with padding"), &m_config.is_debug_draw_glyph_all_area);
         helpMarker("只在设置了格子留白时画。", "Only drawn when cell padding is set.");
         refresh |= imguiColor(tr("颜色##all", "Color##all"), &m_config.color_debug_draw_glyph_all_area);
-        refresh |= ImGui::Checkbox(tr("内容范围（字形 + 描边 + 阴影）", "Content bounds"), &m_config.is_debug_draw_glyph_real_area);
+        refresh |= ImGui::Checkbox(tr("内容范围", "Content bounds"), &m_config.is_debug_draw_glyph_real_area);
         refresh |= imguiColor(tr("颜色##real", "Color##real"), &m_config.color_debug_draw_glyph_real_area);
         refresh |= ImGui::Checkbox(tr("描边范围", "Outline bounds"), &m_config.is_debug_draw_glyph_outline_thickness_area);
         refresh |= imguiColor(tr("颜色##outline", "Color##outline"), &m_config.color_debug_draw_glyph_outline_thickness_area);
@@ -1016,12 +951,8 @@ void Editor::drawAdvancedSection(bool& refresh, bool& styleRefresh)
 
 void Editor::atlasViewRect(ImVec2& min, ImVec2& max) const
 {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    min = viewport->WorkPos;
-    max = viewport->WorkPos + viewport->WorkSize;
-    // 设置窗口在左边时只用它右边的区域
-    if (m_settingsRight > min.x && m_settingsRight < min.x + viewport->WorkSize.x * 0.6f)
-        min.x = m_settingsRight;
+    min = m_atlasViewMin;
+    max = m_atlasViewMax;
 }
 
 void Editor::fitAtlasToView(bool allowEnlarge)
@@ -1060,97 +991,89 @@ void Editor::setAtlasZoom(float zoom, const ImVec2& anchor)
 void Editor::drawAtlasView()
 {
     ImGuiIO& io = ImGui::GetIO();
-    ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-
-    ImVec2 min, max;
-    atlasViewRect(min, max);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.075f, 0.10f, 1));
+    ImGui::BeginChild("##atlas_canvas", ImVec2(0, 0), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const ImVec2 min = ImGui::GetWindowPos();
+    const ImVec2 max = min + ImGui::GetWindowSize();
+    if (max.x - min.x != m_atlasViewMax.x - m_atlasViewMin.x || max.y - min.y != m_atlasViewMax.y - m_atlasViewMin.y)
+        m_atlasNeedFit = true;
+    m_atlasViewMin = min;
+    m_atlasViewMax = max;
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 viewCenter = (min + max) * 0.5f;
-
+    // 透明图集使用低对比度棋盘，便于查看浅色、深色和半透明字形。
+    const float cell = ImGui::GetFontSize();
+    for (float y = min.y; y < max.y; y += cell)
+        for (float x = min.x; x < max.x; x += cell)
+        {
+            const int index = (int)((x - min.x) / cell) + (int)((y - min.y) / cell);
+            drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + cell, max.x), std::min(y + cell, max.y)),
+                index % 2 ? IM_COL32(24, 29, 37, 255) : IM_COL32(29, 35, 44, 255));
+        }
+    ImGui::InvisibleButton("##atlas_interaction", max - min, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    const bool canvasHovered = ImGui::IsItemHovered();
     if (!m_result.valid || !m_texture || m_texture->texture_id() == 0)
     {
         const char* text = (m_fntRenderBusy || m_needReRender)
-            ? tr("生成中…", "Rendering...")
-            : (m_config.pages.empty() ? tr("没有页面", "No pages") : tr("本页没有可以生成的字", "Nothing to render on this page"));
-        const ImVec2 size = ImGui::CalcTextSize(text);
-        drawList->AddText(viewCenter - size * 0.5f, IM_COL32(255, 255, 255, 200), text);
-        return;
+            ? tr("正在生成图集…", "Rendering atlas...")
+            : (m_config.pages.empty() ? tr("添加页面以开始设计", "Add a page to get started") : tr("请在文字与字体中添加可生成的字符", "Add characters in Content to create an atlas"));
+        drawList->AddText(viewCenter - ImGui::CalcTextSize(text) * 0.5f, ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
     }
-
-    if (m_atlasNeedFit)
+    else
     {
-        m_atlasNeedFit = false;
-        fitAtlasToView(false);
-    }
-
-    // 鼠标不在任何窗口上时：滚轮缩放，按住拖动，双击适应窗口
-    if (!io.WantCaptureMouse)
-    {
-        if (io.MouseWheel != 0.0f)
-            setAtlasZoom(m_atlasZoom * std::pow(1.15f, io.MouseWheel), io.MousePos);
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            fitAtlasToView(true);
-        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-            m_atlasPanning = true;
-    }
-    if (m_atlasPanning)
-    {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+        if (m_atlasNeedFit)
+        {
+            m_atlasNeedFit = false;
+            fitAtlasToView(false);
+        }
+        if (canvasHovered)
+        {
+            if (io.MouseWheel != 0) setAtlasZoom(m_atlasZoom * std::pow(1.15f, io.MouseWheel), io.MousePos);
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) fitAtlasToView(true);
+        }
+        if (ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)))
         {
             m_atlasPan = m_atlasPan + io.MouseDelta;
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-        else
-        {
-            m_atlasPanning = false;
-        }
+        const float fbScale = std::max(io.DisplayFramebufferScale.x, 1.0f);
+        const ImVec2 size = ImVec2((float)m_texture->width(), (float)m_texture->height()) * (m_atlasZoom / fbScale);
+        const ImVec2 topLeft = viewCenter + m_atlasPan - size * 0.5f;
+        const ImVec2 bottomRight = topLeft + size;
+        s_atlasDrawState.texture = m_texture->texture_id();
+        s_atlasDrawState.premultiplied = m_texture->hasPremultipliedAlpha();
+        s_atlasDrawState.nearest = m_atlasZoom >= 2;
+        drawList->AddCallback(textureDrawCallback, &s_atlasDrawState);
+        drawList->AddImage(toImTexture(m_texture->texture_id()), topLeft, bottomRight);
+        drawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+        drawList->AddRect(topLeft - ImVec2(1, 1), bottomRight + ImVec2(1, 1), IM_COL32(117, 150, 167, 140));
     }
-
-    const float fbScale = std::max(io.DisplayFramebufferScale.x, 1.0f);
-    const ImVec2 size = ImVec2((float)m_texture->width(), (float)m_texture->height()) * (m_atlasZoom / fbScale);
-    const ImVec2 topLeft = viewCenter + m_atlasPan - size * 0.5f;
-    const ImVec2 bottomRight = topLeft + size;
-
-    drawList->AddRectFilled(topLeft, bottomRight, IM_COL32(0, 0, 0, 40));
-    s_atlasDrawState.texture = m_texture->texture_id();
-    s_atlasDrawState.premultiplied = m_texture->hasPremultipliedAlpha();
-    s_atlasDrawState.nearest = m_atlasZoom >= 2.0f;
-    drawList->AddCallback(textureDrawCallback, &s_atlasDrawState);
-    drawList->AddImage(toImTexture(m_texture->texture_id()), topLeft, bottomRight);
-    drawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-    drawList->AddRect(topLeft - ImVec2(1, 1), bottomRight + ImVec2(1, 1), IM_COL32(255, 255, 255, 90));
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 void Editor::drawAtlasToolbar()
 {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float pad = 10.0f;
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - pad, viewport->WorkPos.y + pad), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowBgAlpha(0.6f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
-        | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    if (ImGui::Begin("##atlas_toolbar", nullptr, flags))
+    const float unit = ImGui::GetFontSize();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr("图集预览", "ATLAS"));
+    ImGui::SameLine();
+    ImGui::TextDisabled("%.0f%%", m_atlasZoom * 100);
+    ImGui::SameLine(std::max(unit * 10, ImGui::GetContentRegionAvail().x - unit * 4));
+    ImGui::BeginDisabled(!m_result.valid);
+    if (ImGui::Button(tr("适应", "Fit"))) m_atlasNeedFit = true;
+    ImGui::SameLine();
+    if (ImGui::Button("1:1"))
     {
-        if (m_result.valid)
-            ImGui::Text(tr("第 %d 页  %d×%d  %.0f%%", "Page %d  %dx%d  %.0f%%"), m_result.page + 1, m_result.width, m_result.height, m_atlasZoom * 100.0f);
-        else
-            ImGui::TextDisabled("%s", tr("没有图集", "No atlas"));
-
-        ImGui::BeginDisabled(!m_result.valid);
-        if (ImGui::SmallButton(tr("适应窗口", "Fit")))
-            fitAtlasToView(true);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("100%"))
-        {
-            ImVec2 min, max;
-            atlasViewRect(min, max);
-            setAtlasZoom(1.0f, (min + max) * 0.5f);
-        }
-        ImGui::EndDisabled();
-        helpMarker("在窗口空白处滚动滚轮缩放图集，按住鼠标拖动，双击适应窗口。100% 时图集的一个像素对应屏幕上一个像素。",
-                   "Scroll on an empty area to zoom, drag to pan, double-click to fit. At 100% one atlas pixel is one screen pixel.");
-        ImGui::TextDisabled("%.1f FPS", ImGui::GetIO().Framerate);
+        ImVec2 min, max;
+        atlasViewRect(min, max);
+        setAtlasZoom(1, (min + max) * 0.5f);
+        m_atlasNeedFit = false;
     }
-    ImGui::End();
+    ImGui::EndDisabled();
+    helpMarker("在图集中滚动缩放，拖动平移，双击适应画布。1:1 对应物理像素。",
+        "Scroll to zoom, drag to pan, double-click to fit. 1:1 uses physical pixels.");
+    ImGui::Separator();
 }
 
 // ---------------------------------------------------------------------------
@@ -1159,45 +1082,35 @@ void Editor::drawAtlasToolbar()
 
 void Editor::drawPreviewWindow()
 {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float fontSize = ImGui::GetFontSize();
-    const ImVec2 defaultSize(fontSize * 34.0f, fontSize * 22.0f);
-    ImGui::SetNextWindowPos(viewport->WorkPos + viewport->WorkSize - defaultSize - ImVec2(10, 10), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(defaultSize, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(tr("排版预览###preview", "Layout preview###preview")))
-    {
-        ImGui::End();
-        return;
-    }
-
+    ImGui::TextUnformatted(tr("排版预览", "TYPESET PREVIEW"));
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", tr("按 Cocos 字形度量排版", "Cocos glyph metrics"));
+    ImGui::Separator();
     ensureGlyphs(m_previewText);
-    ImGui::InputTextMultiline("##preview_text", &m_previewText, ImVec2(-FLT_MIN, fontSize * 3.5f));
+    ImGui::InputTextMultiline("##preview_text", &m_previewText, ImVec2(-FLT_MIN, fontSize * 2.8f));
 
-    ImGui::SetNextItemWidth(fontSize * 6.0f);
-    ImGui::DragInt("spacingX", &m_previewSpacingX, 0.2f, -100, 200);
-    helpMarker("字距（像素），对应 Cocos Label 的 spacingX。只影响预览，不写入配置。",
-               "Letter spacing in pixels, the same as Cocos Label.spacingX. Preview only.");
+    ImGui::SetNextItemWidth(fontSize * 5);
+    ImGui::DragInt(tr("字距", "Spacing"), &m_previewSpacingX, 0.2f, -100, 200);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(fontSize * 7.0f);
+    ImGui::SetNextItemWidth(fontSize * 5);
     ImGui::SliderFloat(tr("缩放", "Scale"), &m_previewScale, 0.25f, 4.0f, "%.2fx");
-    helpMarker("预览的显示比例。1x 时一个像素对应屏幕上一个像素。只影响预览。", "Display scale of the preview. Preview only.");
-
-    ImGui::Checkbox(tr("基线", "Baseline"), &m_previewShowBaseline);
     ImGui::SameLine();
-    ImGui::Checkbox(tr("行高线", "Line height"), &m_previewShowLineHeight);
-    ImGui::SameLine();
-    ImGui::Checkbox(tr("字的格子", "Glyph cells"), &m_previewShowBoxes);
-    ImGui::SameLine();
-    ImGui::ColorEdit3(tr("背景", "Background"), m_previewBgColor, ImGuiColorEditFlags_NoInputs);
-    helpMarker("排版规则和 Cocos 相同：光标前进 = xadvance + spacingX，字画在 光标 + xoffset；行顶 + yoffset 是字的顶部，换行时下移 lineHeight。"
-               "绿色线是行顶 / 行底（lineHeight），红色线是基线（行顶 + base）。点击一个字查看它的 char 数据。",
-               "Same layout as Cocos: cursor advances by xadvance + spacingX, a glyph is drawn at cursor + xoffset and line top + yoffset; "
-               "a new line moves down by lineHeight. Green: line top / bottom, red: baseline. Click a glyph to see its char data.");
+    if (ImGui::Button(tr("选项", "Options"))) ImGui::OpenPopup("##preview_options");
+    if (ImGui::BeginPopup("##preview_options"))
+    {
+        ImGui::Checkbox(tr("基线", "Baseline"), &m_previewShowBaseline);
+        ImGui::Checkbox(tr("行高线", "Line height"), &m_previewShowLineHeight);
+        ImGui::Checkbox(tr("字形边框", "Glyph cells"), &m_previewShowBoxes);
+        ImGui::ColorEdit3(tr("背景", "Background"), m_previewBgColor, ImGuiColorEditFlags_NoInputs);
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", tr("字距对应 Cocos spacingX。绿色为行高线，红色为基线。仅影响预览。", "Spacing corresponds to Cocos spacingX. Green: line height. Red: baseline. These options affect the preview only."));
+        ImGui::EndPopup();
+    }
 
     if (!m_result.valid || !m_texture || m_texture->texture_id() == 0)
     {
-        ImGui::TextDisabled("%s", tr("还没有生成结果", "Nothing generated yet"));
-        ImGui::End();
+        ImGui::TextDisabled("%s", tr("等待生成结果以预览排版", "Waiting for generated glyphs"));
         return;
     }
 
@@ -1249,9 +1162,9 @@ void Editor::drawPreviewWindow()
     contentW -= contentMinX;
     contentH = std::max(contentH, (float)(lines * m_result.lineHeight)) - contentMinY;
 
-    const float infoHeight = ImGui::GetTextLineHeightWithSpacing() * (missing.empty() ? 3.0f : 4.0f);
+    const float infoHeight = ImGui::GetTextLineHeightWithSpacing() * (missing.empty() ? 1.5f : 3.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(m_previewBgColor[0], m_previewBgColor[1], m_previewBgColor[2], 1.0f));
-    ImGui::BeginChild("##preview_canvas", ImVec2(0.0f, -infoHeight), true, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::BeginChild("##preview_canvas", ImVec2(0.0f, std::max(fontSize * 3, ImGui::GetContentRegionAvail().y - infoHeight)), true, ImGuiWindowFlags_HorizontalScrollbar);
     {
         const float fbScale = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
         const float scale = m_previewScale / fbScale;
@@ -1341,29 +1254,25 @@ void Editor::drawPreviewWindow()
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    // 选中字的 char 数据
+    // 将字形技术数据放到悬停提示，保留足够的排版画布。
     if (m_previewSelected >= 0)
     {
         const PreviewGlyph& g = *placed[m_previewSelected].glyph;
         const std::string ch = codepointToUtf8(g.id);
-        ImGui::Text(tr("字「%s」 char id=%u (U+%04X)", "char \"%s\" id=%u (U+%04X)"), ch.c_str(), g.id, g.id);
-        ImGui::Text("x=%d y=%d width=%d height=%d xoffset=%d yoffset=%d xadvance=%d page=%d", g.x, g.y, g.width, g.height, g.xoffset, g.yoffset, g.xadvance, g.page);
+        ensureGlyphs(ch);
+        ImGui::Text(tr("字形「%s」  U+%04X  ·  前进 %d px", "Glyph '%s'  U+%04X  |  advance %d px"), ch.c_str(), g.id, g.xadvance);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("x=%d y=%d width=%d height=%d\nxoffset=%d yoffset=%d xadvance=%d page=%d", g.x, g.y, g.width, g.height, g.xoffset, g.yoffset, g.xadvance, g.page);
     }
     else
-    {
-        ImGui::TextDisabled("%s", tr("点击预览里的字查看它的 char 数据", "Click a glyph to see its char data"));
-    }
-
+        ImGui::TextDisabled("%s", tr("点击字形查看度量数据", "Click a glyph to inspect its metrics"));
     if (!missing.empty())
     {
         std::string list;
-        for (size_t i = 0; i < missing.size() && i < 30; ++i)
-            list += codepointToUtf8(missing[i]);
-        if (missing.size() > 30)
-            list += "...";
+        for (size_t i = 0; i < missing.size() && i < 30; ++i) list += codepointToUtf8(missing[i]);
+        if (missing.size() > 30) list += "...";
         ensureGlyphs(list);
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.2f, 1.0f), tr("当前页没有这些字（Cocos 会跳过）：%s", "Not in the current page (skipped by Cocos): %s"), list.c_str());
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.2f, 1), tr("当前页缺少：%s", "Missing from this page: %s"), list.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", list.c_str());
     }
-
-    ImGui::End();
 }
