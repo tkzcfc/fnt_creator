@@ -1,0 +1,45 @@
+{
+    "text_style": {
+        "font_size": 48,
+        "color": "#E9FFFFFF",
+        "blend_mode": "SrcOver",
+        "background_color": "#00000000",
+        "is_bold": true,
+        "is_italic": false,
+        "outline_thickness": 1,
+        "outline_thickness_render_scale": 2,
+        "outline_color": "#4ADDF3FF",
+        "outline_blend_mode": "SrcOver",
+        "effect": {
+            "effect_type": "none"
+        },
+        "outline_effect": {
+            "effect_type": "none"
+        },
+        "shadows": [
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 2,
+                "color": "#30E4FFEA",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 6,
+                "color": "#8F39DDCC",
+                "blend_mode": "SrcOver"
+            }
+        ],
+        "outline_shadows": [
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 3,
+                "color": "#00C8FFCC",
+                "blend_mode": "SrcOver"
+            }
+        ]
+    }
+}

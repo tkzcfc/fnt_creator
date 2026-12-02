@@ -11,6 +11,8 @@
 #include "Common.h"
 #include "FntGen.h"
 #include "EditorIO.h"
+#include "EffectComposer.h"
+#include "LabelPreview.h"
 #include "async++.h"
 
 #include <imgui.h>
@@ -159,12 +161,7 @@ private:
 	double m_lastRenderSeconds = 0.0;
 
 	// 最近一次生成的结果（主线程拷贝，后台线程生成时也可以安全读取）
-	struct PreviewGlyph
-	{
-		uint32_t id = 0;
-		int x = 0, y = 0, width = 0, height = 0;
-		int xoffset = 0, yoffset = 0, xadvance = 0, page = 0;
-	};
+	using PreviewGlyph = label_preview::Glyph;
 	struct RenderResult
 	{
 		// 图集里有字
@@ -191,6 +188,7 @@ private:
 	bool m_preferencesChanged = false;
 
 	// 排版预览
+	label_preview::ViewState m_labelPreview;
 	std::string m_previewText;
 	int m_previewSpacingX = 0;
 	float m_previewScale = 1.0f;
@@ -224,6 +222,7 @@ private:
 	std::string m_saveAsPath;
 
 	// 预设
+	EffectComposerState m_effectComposer;
 	std::vector<editor_io::PresetEntry> m_presets;
 	int m_currentPreset = -1;
 	std::optional<TextStyle> m_styleBeforePreset;

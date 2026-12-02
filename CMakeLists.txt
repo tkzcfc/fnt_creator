@@ -102,7 +102,7 @@ add_custom_command(TARGET ${APP_NAME} POST_BUILD
         $<TARGET_FILE_DIR:${APP_NAME}>/presets
 )
 
-option(FNT_CREATOR_BUILD_TESTS "Build headless Unicode input regression tests" OFF)
+option(FNT_CREATOR_BUILD_TESTS "Build headless editor and font regression tests" OFF)
 if(FNT_CREATOR_BUILD_TESTS)
     enable_testing()
     add_executable(fnt_unicode_tests
@@ -122,4 +122,32 @@ if(FNT_CREATOR_BUILD_TESTS)
         target_compile_options(fnt_unicode_tests PRIVATE /utf-8)
     endif()
     add_test(NAME unicode_input COMMAND fnt_unicode_tests)
+
+    add_executable(fnt_effect_composer_tests
+        tools/test_effect_composer.cpp
+        apps/fnt_creator/EffectComposer.cpp
+    )
+    target_include_directories(fnt_effect_composer_tests PRIVATE apps/fnt_creator)
+    target_link_libraries(fnt_effect_composer_tests PRIVATE skia)
+    if(MSVC)
+        target_compile_options(fnt_effect_composer_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME effect_composer COMMAND fnt_effect_composer_tests)
+
+    add_executable(fnt_label_preview_tests
+        tools/test_label_preview.cpp
+        apps/fnt_creator/LabelPreview.cpp
+    )
+    target_include_directories(fnt_label_preview_tests PRIVATE apps/fnt_creator)
+    if(MSVC)
+        target_compile_options(fnt_label_preview_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME label_preview COMMAND fnt_label_preview_tests)
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME effect_presets
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_effect_presets.py)
+        set_tests_properties(effect_presets PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    endif()
 endif()

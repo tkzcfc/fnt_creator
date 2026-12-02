@@ -111,4 +111,5 @@ jobs:
           path: |
             build/Bin/Release/fnt_creator
             build/Bin/Release/fnt_creator.exe
+            build/Bin/Release/presets/
           if-no-files-found: error

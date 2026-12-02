@@ -43,7 +43,6 @@ namespace
         bool nearest = false;
     };
     TextureDrawState s_atlasDrawState;
-    TextureDrawState s_previewDrawState;
 
     void textureDrawCallback(const ImDrawList*, const ImDrawCmd* cmd)
     {
@@ -57,70 +56,6 @@ namespace
     ImTextureID toImTexture(GLuint texture)
     {
         return (ImTextureID)(intptr_t)texture;
-    }
-
-    std::string codepointToUtf8(uint32_t c)
-    {
-        std::string s;
-        if (c < 0x80)
-        {
-            s += (char)c;
-        }
-        else if (c < 0x800)
-        {
-            s += (char)(0xC0 | (c >> 6));
-            s += (char)(0x80 | (c & 0x3F));
-        }
-        else if (c < 0x10000)
-        {
-            s += (char)(0xE0 | (c >> 12));
-            s += (char)(0x80 | ((c >> 6) & 0x3F));
-            s += (char)(0x80 | (c & 0x3F));
-        }
-        else
-        {
-            s += (char)(0xF0 | (c >> 18));
-            s += (char)(0x80 | ((c >> 12) & 0x3F));
-            s += (char)(0x80 | ((c >> 6) & 0x3F));
-            s += (char)(0x80 | (c & 0x3F));
-        }
-        return s;
-    }
-
-    std::vector<uint32_t> decodeUtf8(const std::string& text)
-    {
-        std::vector<uint32_t> result;
-        size_t i = 0;
-        while (i < text.size())
-        {
-            const unsigned char c = (unsigned char)text[i];
-            uint32_t cp = 0;
-            int extra = 0;
-            if (c < 0x80) { cp = c; extra = 0; }
-            else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
-            else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
-            else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
-            else { ++i; continue; }
-
-            // 末尾不完整的字节序列直接丢弃
-            if (i + extra >= text.size())
-                break;
-            bool ok = true;
-            for (int k = 1; k <= extra; ++k)
-            {
-                const unsigned char cc = (unsigned char)text[i + k];
-                if ((cc & 0xC0) != 0x80)
-                {
-                    ok = false;
-                    break;
-                }
-                cp = (cp << 6) | (cc & 0x3F);
-            }
-            i += ok ? extra + 1 : 1;
-            if (ok)
-                result.push_back(cp);
-        }
-        return result;
     }
 
     ImVec2 operator+(const ImVec2& a, const ImVec2& b) { return ImVec2(a.x + b.x, a.y + b.y); }
@@ -414,10 +349,10 @@ bool Editor::imguiTextShadows(const char* id, std::vector<TextShadow>& shadows)
 
 void Editor::drawSettingsWindow()
 {
-    const char* zh[] = { "文字与字体", "外观效果", "效果预设", "字距与行距", "图集设置", "导出设置", "高级设置" };
-    const char* en[] = { "Content & fonts", "Appearance", "Effect presets", "Character spacing", "Atlas settings", "Export settings", "Advanced settings" };
-    const char* zhDesc[] = { "编辑字符内容与字体回退顺序。", "调整填充、描边、渐变和阴影。", "复用风格，或保存当前文字效果。", "控制字形步进与全局行高度。", "调整图集尺寸、间隔和留白。", "设置输出位置，生成 FNT 与 PNG。", "配置混合模式与字形调试选项。" };
-    const char* enDesc[] = { "Characters and font fallback order.", "Fill, outlines, gradients and shadows.", "Apply a style or save your own preset.", "Glyph advance and global line height.", "Texture size, cell spacing and padding.", "Output location for FNT and PNG files.", "Blend modes and glyph diagnostics." };
+    const char* zh[] = { "文字与字体", "效果配置", "效果预设", "字距与行距", "图集设置", "导出设置", "高级设置" };
+    const char* en[] = { "Content & fonts", "Text effects", "Effect presets", "Character spacing", "Atlas settings", "Export settings", "Advanced settings" };
+    const char* zhDesc[] = { "编辑字符内容与字体回退顺序。", "一键套用、快捷组合，或逐项配置文字效果。", "复用风格，或保存当前文字效果。", "控制字形步进与全局行高度。", "调整图集尺寸、间隔和留白。", "设置输出位置，生成 FNT 与 PNG。", "配置混合模式与字形调试选项。" };
+    const char* enDesc[] = { "Characters and font fallback order.", "Choose a preset, combine simple effects, or edit every parameter.", "Apply a style or save your own preset.", "Glyph advance and global line height.", "Texture size, cell spacing and padding.", "Output location for FNT and PNG files.", "Blend modes and glyph diagnostics." };
     const int section = (int)m_section;
     ImGui::TextUnformatted(tr(zh[section], en[section]));
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -824,60 +759,6 @@ void Editor::drawFontSection(bool& refresh)
     }
 }
 
-void Editor::drawStyleSection(bool& refresh)
-{
-    auto& style = m_config.text_style;
-
-    if (ImGui::SliderInt(tr("字号", "Font size"), &style.font_size, 8, 200))
-    {
-        style.font_size = std::max(style.font_size, 1);
-        refresh = true;
-    }
-    helpMarker("字号（像素）。在 Cocos 里 Label 的字号等于它时为 1:1。按住 Ctrl 点击滑条可以直接输入数值。",
-               "Font size in pixels. 1:1 in Cocos when the Label font size equals it. Ctrl+click to type a value.");
-
-    refresh |= ImGui::Checkbox(tr("粗体", "Bold"), &style.is_bold);
-    ImGui::SameLine();
-    refresh |= ImGui::Checkbox(tr("斜体", "Italic"), &style.is_italic);
-    helpMarker("按字体名加载字体和选择系统回退字体时使用粗体 / 斜体。使用字体文件时不会额外加粗或倾斜。",
-               "Select bold / italic styles when loading fonts by name or falling back to system fonts. Font files are not made bold or italic.");
-
-    refresh |= drawGlyphBackgroundControls();
-    ImGui::Separator();
-    refresh |= imguiColor(tr("文字颜色", "Text color"), &style.color);
-    helpMarker("文字颜色，#RRGGBBAA。开启渐变时使用渐变颜色。", "Text color, #RRGGBBAA. The gradient colors are used when the gradient is on.");
-    refresh |= imguiTextEffect("text_effect", style.effect);
-
-    ImGui::Separator();
-    if (ImGui::SliderInt(tr("描边宽度", "Outline"), &style.outline_thickness, 0, 30))
-    {
-        style.outline_thickness = std::max(style.outline_thickness, 0);
-        refresh = true;
-    }
-    helpMarker("描边宽度（像素），0 表示不描边。「高级」里的描边画笔倍数为默认值 2 时，描边向外伸出这么多像素。",
-               "Outline thickness in pixels, 0 means no outline. With the default render scale 2 the outline extends this many pixels.");
-    if (style.outline_thickness > 0)
-    {
-        refresh |= imguiColor(tr("描边颜色", "Outline color"), &style.outline_color);
-        helpMarker("描边颜色，#RRGGBBAA。", "Outline color, #RRGGBBAA.");
-        refresh |= imguiTextEffect("outline_effect", style.outline_effect);
-    }
-
-    ImGui::Separator();
-    ImGui::TextUnformatted(tr("文字阴影", "Text shadows"));
-    helpMarker("文字的阴影，可以添加多个。绘制顺序：描边阴影 → 描边 → 文字阴影 → 文字。",
-               "Shadows of the text; several can be added. Draw order: outline shadows, outline, text shadows, text.");
-    refresh |= imguiTextShadows("text_shadows", style.shadows);
-
-    if (style.outline_thickness > 0 || !style.outline_shadows.empty())
-    {
-        ImGui::TextUnformatted(tr("描边阴影", "Outline shadows"));
-        helpMarker("描边的阴影，从描边外缘发出。没有描边时不绘制。",
-                   "Shadows of the outline, cast from its outer edge. Not drawn without an outline.");
-        refresh |= imguiTextShadows("outline_shadows", style.outline_shadows);
-    }
-}
-
 void Editor::drawLayoutSection(bool& refresh)
 {
     refresh |= ImGui::Checkbox(tr("自动字距（包含特效）", "Auto spacing (include effects)"), &m_config.auto_spacing);
@@ -1160,213 +1041,4 @@ void Editor::drawPreviewBackgroundControls()
     ImGui::TextDisabled("%s", tr("画布背景 · 仅预览", "Canvas background - preview only"));
     ImGui::ColorEdit3(tr("画布颜色", "Canvas color"), m_previewBgColor, ImGuiColorEditFlags_DisplayHex);
     ImGui::PopItemWidth();
-}
-
-void Editor::drawPreviewWindow()
-{
-    const float fontSize = ImGui::GetFontSize();
-    ImGui::TextUnformatted(tr("排版预览", "TYPESET PREVIEW"));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("按 Cocos 字形度量排版", "Cocos glyph metrics"));
-    ImGui::SameLine();
-    if (ImGui::SmallButton(tr("推荐设置##preview", "Recommended##preview")))
-    {
-        m_previewSpacingX = 0;
-        m_previewScale = 1.0f;
-        m_previewShowBaseline = true;
-        m_previewShowLineHeight = true;
-        m_previewShowBoxes = false;
-        m_previewBgColor[0] = 0.075f;
-        m_previewBgColor[1] = 0.09f;
-        m_previewBgColor[2] = 0.12f;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tr("恢复预览字距 0、缩放 1:1、画布背景和辅助线。导出排版请使用左侧「字距与行距」的推荐设置。",
-            "Reset preview spacing, 1:1 scale, canvas and guides. Use the spacing group's recommendation to change exported layout."));
-    ImGui::Separator();
-    ensureGlyphs(m_previewText);
-    ImGui::InputTextMultiline("##preview_text", &m_previewText, ImVec2(-FLT_MIN, fontSize * 2.8f));
-
-    ImGui::SetNextItemWidth(fontSize * 5);
-    ImGui::DragInt(tr("字距", "Spacing"), &m_previewSpacingX, 0.2f, -100, 200);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(fontSize * 5);
-    ImGui::SliderFloat(tr("缩放", "Scale"), &m_previewScale, 0.25f, 4.0f, "%.2fx");
-    const float backgroundWidth = ImGui::CalcTextSize(tr("背景…", "Background...")).x + ImGui::GetStyle().FramePadding.x * 2;
-    const float contentRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + backgroundWidth <= contentRight)
-        ImGui::SameLine();
-    if (ImGui::Button(tr("背景…", "Background..."))) ImGui::OpenPopup("##preview_background");
-    if (ImGui::BeginPopup("##preview_background"))
-    {
-        drawPreviewBackgroundControls();
-        ImGui::EndPopup();
-    }
-    if (!m_result.valid || !m_texture || m_texture->texture_id() == 0)
-    {
-        ImGui::TextDisabled("%s", tr("等待生成结果以预览排版", "Waiting for generated glyphs"));
-        return;
-    }
-
-    // 排版
-    struct Placed
-    {
-        const PreviewGlyph* glyph;
-        int cursorX;
-        int lineTop;
-    };
-    std::vector<Placed> placed;
-    std::vector<uint32_t> missing;
-    int cursorX = 0;
-    int lineTop = 0;
-    int lines = 1;
-    float contentMinX = 0.0f;
-    float contentMinY = std::min(0.0f, (float)m_result.lineHeight);
-    float contentW = 0.0f;
-    float contentH = std::max(0.0f, (float)m_result.lineHeight);
-    for (uint32_t c : decodeUtf8(m_previewText))
-    {
-        if (c == '\n')
-        {
-            cursorX = 0;
-            lineTop += m_result.lineHeight;
-            ++lines;
-            continue;
-        }
-        if (c == '\r')
-            continue;
-
-        auto it = m_result.glyphs.find(c);
-        if (it == m_result.glyphs.end())
-        {
-            // Cocos 会跳过 fnt 里没有的字
-            if (std::find(missing.begin(), missing.end(), c) == missing.end())
-                missing.push_back(c);
-            continue;
-        }
-        const PreviewGlyph& g = it->second;
-        placed.push_back(Placed{ &g, cursorX, lineTop });
-        contentMinX = std::min(contentMinX, (float)std::min(cursorX, cursorX + g.xoffset));
-        contentMinY = std::min(contentMinY, (float)std::min(lineTop, lineTop + g.yoffset));
-        contentW = std::max(contentW, (float)std::max(cursorX + g.xoffset + g.width, cursorX + g.xadvance));
-        contentH = std::max(contentH, (float)(lineTop + std::max(m_result.lineHeight, g.yoffset + g.height)));
-        cursorX += g.xadvance + m_previewSpacingX;
-    }
-    contentMinY = std::min(contentMinY, (float)(lines * m_result.lineHeight));
-    contentW -= contentMinX;
-    contentH = std::max(contentH, (float)(lines * m_result.lineHeight)) - contentMinY;
-
-    const float infoHeight = ImGui::GetTextLineHeightWithSpacing() * (missing.empty() ? 1.5f : 3.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(m_previewBgColor[0], m_previewBgColor[1], m_previewBgColor[2], 1.0f));
-    ImGui::BeginChild("##preview_canvas", ImVec2(0.0f, std::max(fontSize * 3, ImGui::GetContentRegionAvail().y - infoHeight)), true, ImGuiWindowFlags_HorizontalScrollbar);
-    {
-        const float fbScale = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
-        const float scale = m_previewScale / fbScale;
-        const ImVec2 pad(8.0f, 8.0f);
-        const ImVec2 origin = ImGui::GetCursorScreenPos() + pad - ImVec2(contentMinX, contentMinY) * scale;
-        const float lineWidth = std::max(contentW * scale, ImGui::GetContentRegionAvail().x - pad.x * 2.0f) + contentMinX * scale;
-        ImGui::Dummy(ImVec2(contentW * scale + pad.x * 2.0f, contentH * scale + pad.y * 2.0f));
-
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float texW = (float)m_texture->width();
-        const float texH = (float)m_texture->height();
-
-        s_previewDrawState.texture = m_texture->texture_id();
-        s_previewDrawState.premultiplied = m_texture->hasPremultipliedAlpha();
-        s_previewDrawState.nearest = m_previewScale >= 2.0f;
-        dl->AddCallback(textureDrawCallback, &s_previewDrawState);
-        for (auto& p : placed)
-        {
-            const PreviewGlyph& g = *p.glyph;
-            if (g.width <= 0 || g.height <= 0)
-                continue;
-            const ImVec2 p0 = origin + ImVec2((float)(p.cursorX + g.xoffset), (float)(p.lineTop + g.yoffset)) * scale;
-            const ImVec2 p1 = p0 + ImVec2((float)g.width, (float)g.height) * scale;
-            const ImVec2 uv0(g.x / texW, g.y / texH);
-            const ImVec2 uv1((g.x + g.width) / texW, (g.y + g.height) / texH);
-            dl->AddImage(toImTexture(m_texture->texture_id()), p0, p1, uv0, uv1);
-        }
-        dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-
-        for (int i = 0; i < lines; ++i)
-        {
-            const float top = origin.y + (float)(i * m_result.lineHeight) * scale;
-            if (m_previewShowLineHeight)
-            {
-                dl->AddLine(ImVec2(origin.x, top), ImVec2(origin.x + lineWidth, top), IM_COL32(80, 220, 120, 160));
-                const float bottom = top + (float)m_result.lineHeight * scale;
-                dl->AddLine(ImVec2(origin.x, bottom), ImVec2(origin.x + lineWidth, bottom), IM_COL32(80, 220, 120, 160));
-            }
-            if (m_previewShowBaseline)
-            {
-                const float baseline = top + (float)m_result.base * scale;
-                dl->AddLine(ImVec2(origin.x, baseline), ImVec2(origin.x + lineWidth, baseline), IM_COL32(255, 80, 80, 200));
-            }
-        }
-
-        // 点选
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-        {
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            m_previewSelected = -1;
-            // 后面的字画在上面，从后往前找
-            for (int i = (int)placed.size() - 1; i >= 0; --i)
-            {
-                const PreviewGlyph& g = *placed[i].glyph;
-                const ImVec2 p0 = origin + ImVec2((float)(placed[i].cursorX + g.xoffset), (float)(placed[i].lineTop + g.yoffset)) * scale;
-                const ImVec2 p1 = p0 + ImVec2((float)std::max(g.width, 1), (float)std::max(g.height, 1)) * scale;
-                if (mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y)
-                {
-                    m_previewSelected = i;
-                    m_previewSelectedId = g.id;
-                    break;
-                }
-            }
-        }
-        if (m_previewSelected >= (int)placed.size() || (m_previewSelected >= 0 && placed[m_previewSelected].glyph->id != m_previewSelectedId))
-            m_previewSelected = -1;
-
-        for (int i = 0; i < (int)placed.size(); ++i)
-        {
-            const bool selected = i == m_previewSelected;
-            if (!m_previewShowBoxes && !selected)
-                continue;
-            const PreviewGlyph& g = *placed[i].glyph;
-            const ImVec2 p0 = origin + ImVec2((float)(placed[i].cursorX + g.xoffset), (float)(placed[i].lineTop + g.yoffset)) * scale;
-            const ImVec2 p1 = p0 + ImVec2((float)g.width, (float)g.height) * scale;
-            dl->AddRect(p0, p1, selected ? IM_COL32(255, 230, 0, 255) : IM_COL32(80, 160, 255, 180), 0.0f, 0, selected ? 2.0f : 1.0f);
-            if (selected)
-            {
-                // 光标位置和前进距离
-                const float cx = origin.x + (float)placed[i].cursorX * scale;
-                const float baseline = origin.y + (float)(placed[i].lineTop + m_result.base) * scale;
-                dl->AddLine(ImVec2(cx, baseline - 4.0f), ImVec2(cx, baseline + 4.0f), IM_COL32(255, 230, 0, 255), 2.0f);
-                dl->AddLine(ImVec2(cx, baseline + 3.0f), ImVec2(cx + (float)g.xadvance * scale, baseline + 3.0f), IM_COL32(255, 230, 0, 255), 1.0f);
-            }
-        }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-
-    // 将字形技术数据放到悬停提示，保留足够的排版画布。
-    if (m_previewSelected >= 0)
-    {
-        const PreviewGlyph& g = *placed[m_previewSelected].glyph;
-        const std::string ch = codepointToUtf8(g.id);
-        ensureGlyphs(ch);
-        ImGui::Text(tr("字形「%s」  U+%04X  ·  前进 %d px", "Glyph '%s'  U+%04X  |  advance %d px"), ch.c_str(), g.id, g.xadvance);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("x=%d y=%d width=%d height=%d\nxoffset=%d yoffset=%d xadvance=%d page=%d", g.x, g.y, g.width, g.height, g.xoffset, g.yoffset, g.xadvance, g.page);
-    }
-    else
-        ImGui::TextDisabled("%s", tr("点击字形查看度量数据", "Click a glyph to inspect its metrics"));
-    if (!missing.empty())
-    {
-        std::string list;
-        for (size_t i = 0; i < missing.size() && i < 30; ++i) list += codepointToUtf8(missing[i]);
-        if (missing.size() > 30) list += "...";
-        ensureGlyphs(list);
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.2f, 1), tr("当前页缺少：%s", "Missing from this page: %s"), list.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", list.c_str());
-    }
 }

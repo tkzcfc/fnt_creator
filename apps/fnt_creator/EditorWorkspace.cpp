@@ -299,6 +299,8 @@ void Editor::drawApplicationHeader()
                 ImGui::MenuItem(tr("基线", "Baseline"), nullptr, &m_previewShowBaseline);
                 ImGui::MenuItem(tr("行高线", "Line height"), nullptr, &m_previewShowLineHeight);
                 ImGui::MenuItem(tr("字形边框", "Glyph cells"), nullptr, &m_previewShowBoxes);
+                ImGui::MenuItem(tr("坐标轴", "Coordinate axes"), nullptr, &m_labelPreview.showAxes);
+                ImGui::MenuItem(tr("Label 内容框", "Label content bounds"), nullptr, &m_labelPreview.showContentBounds);
                 ImGui::EndMenu();
             }
             ImGui::EndMenu();
@@ -367,8 +369,8 @@ void Editor::drawNavigation()
     ImGui::TextDisabled("%s", tr("编辑", "EDIT"));
     ImGui::Spacing();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, unit * 0.15f));
-    const char* zh[] = { "文字与字体", "外观效果", "效果预设", "字距行距", "图集设置", "导出", "高级" };
-    const char* en[] = { "Content", "Appearance", "Presets", "Spacing", "Atlas", "Export", "Advanced" };
+    const char* zh[] = { "文字与字体", "效果配置", "效果预设", "字距行距", "图集设置", "导出", "高级" };
+    const char* en[] = { "Content", "Effects", "Presets", "Spacing", "Atlas", "Export", "Advanced" };
     for (int i = 0; i < 7; ++i)
     {
         ImGui::PushID(i);

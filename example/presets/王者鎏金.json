@@ -1,0 +1,74 @@
+{
+    "text_style": {
+        "font_size": 56,
+        "color": "#FFFFFFFF",
+        "blend_mode": "SrcOver",
+        "background_color": "#00000000",
+        "is_bold": true,
+        "is_italic": false,
+        "outline_thickness": 2,
+        "outline_thickness_render_scale": 2,
+        "outline_color": "#623519FF",
+        "outline_blend_mode": "SrcOver",
+        "effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {
+                    "x": 0.5,
+                    "y": 0
+                },
+                "end": {
+                    "x": 0.5,
+                    "y": 1
+                },
+                "colors": [
+                    "#FFFFD6FF",
+                    "#F7D16AFF",
+                    "#A65A15FF",
+                    "#FFF1A3FF",
+                    "#E8A637FF",
+                    "#8E4A12FF"
+                ],
+                "pos": [
+                    0,
+                    0.3,
+                    0.49,
+                    0.52,
+                    0.8,
+                    1
+                ]
+            }
+        },
+        "outline_effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {
+                    "x": 0.5,
+                    "y": 0
+                },
+                "end": {
+                    "x": 0.5,
+                    "y": 1
+                },
+                "colors": [
+                    "#9A651EFF",
+                    "#3D210FFF"
+                ],
+                "pos": [
+                    0.0,
+                    1.0
+                ]
+            }
+        },
+        "shadows": [],
+        "outline_shadows": [
+            {
+                "offsetx": 2,
+                "offsety": 3,
+                "blur_radius": 1,
+                "color": "#201009D0",
+                "blend_mode": "SrcOver"
+            }
+        ]
+    }
+}
