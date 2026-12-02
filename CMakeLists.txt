@@ -71,6 +71,9 @@ file(GLOB APP_SOURCES CONFIGURE_DEPENDS
 
 add_executable(${APP_NAME} ${APP_SOURCES} ${VENDORS_SOURCES})
 
+# 输入、剪贴板和字体图集统一使用完整 Unicode 码点（包括 Emoji）。
+target_compile_definitions(${APP_NAME} PRIVATE IMGUI_USE_WCHAR32)
+
 target_include_directories(${APP_NAME} PRIVATE
     3rd/glad/include/
     3rd/glm/
@@ -98,3 +101,25 @@ add_custom_command(TARGET ${APP_NAME} POST_BUILD
         ${CMAKE_CURRENT_SOURCE_DIR}/example/presets
         $<TARGET_FILE_DIR:${APP_NAME}>/presets
 )
+
+option(FNT_CREATOR_BUILD_TESTS "Build headless Unicode input regression tests" OFF)
+if(FNT_CREATOR_BUILD_TESTS)
+    enable_testing()
+    add_executable(fnt_unicode_tests
+        tools/test_unicode_input.cpp
+        apps/fnt_creator/UiFont.cpp
+        3rd/imgui/imgui.cpp
+        3rd/imgui/imgui_draw.cpp
+        3rd/imgui/imgui_tables.cpp
+        3rd/imgui/imgui_widgets.cpp
+        3rd/imgui/misc/cpp/imgui_stdlib.cpp
+    )
+    target_include_directories(fnt_unicode_tests PRIVATE
+        apps/fnt_creator 3rd/imgui 3rd/imgui/misc/cpp)
+    target_compile_definitions(fnt_unicode_tests PRIVATE IMGUI_USE_WCHAR32)
+    target_link_libraries(fnt_unicode_tests PRIVATE skia)
+    if(MSVC)
+        target_compile_options(fnt_unicode_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME unicode_input COMMAND fnt_unicode_tests)
+endif()

@@ -19,6 +19,7 @@
 - 「文件 → 导出 FNT + PNG」或导出模块中的「导出 FNT + PNG」生成所有页的 fnt 和 png。编辑器里 `output_file` 是相对路径时，相对于配置文件所在目录。
 - 效果预设：程序目录和配置文件目录下 `presets/` 里的 json。应用预设只替换 `text_style`，不改页面、字体和输出设置。「把当前效果保存为预设」保存到配置文件目录的 `presets/`。
 - 可以把 ttf / otf / ttc 文件拖进窗口，加到当前页的字体列表。
+- 文字和排版预览输入框支持直接粘贴 Emoji（例如 😀😃😄）及其他补充平面字符，并按 UTF-8 保存。界面缺字会按需使用系统字体回退，支持彩色 Emoji；预览和导出仍按页面字体列表及系统字体匹配。系统需要安装包含相应字形的字体。当前按单个 Unicode 码点生成字形，不对 ZWJ、肤色或国旗等多码点组合进行合字。
 - 界面字体按平台查找系统中文字体（Windows：msyh / simhei，macOS：PingFang / STHeiti，Linux：Noto Sans CJK / 文泉驿微米黑），也可以用环境变量 `FNT_CREATOR_UI_FONT` 指定字体文件。找不到中文字体时界面显示英文。
 
 ## 配置说明
@@ -110,6 +111,7 @@
 测试自然字距时，配置中的 `glyph_padding_xadvance` 和 Label / 排版预览的 `spacingX` 都应设为 0。全角标点使用字体本身的 advance，墨迹之间的空隙不等于额外字距。
 
 - `python3 tools/check_glyph_edges.py output.fnt` 检查字格是否越界、最外圈及格子外的 alpha（要求透明背景），同时校验页号和字符计数，拒绝空结果。
+- 用 `cmake -S . -B build -DFNT_CREATOR_BUILD_TESTS=ON` 启用 Unicode 回归测试，构建后运行 `ctest --test-dir build --output-on-failure`。测试不需要窗口，覆盖 Emoji 粘贴、复制、剪切、撤销、删除、UTF-16 输入、长文本、预览框和 JSON 保存重开；字体回退像素检查使用本机已安装的字体。
 - `python3 tools/cocos_layout_sim.py a.fnt "HelloWorld中文测试，你好。世界！" --compare b.fnt --spacing-x 0 --color FFFFFF --max-diff 1` 比较白色字形本体。缺字、筛选后没有可见字形、结果长度或字符顺序不一致都会失败；也检查光标位置、base 和 lineHeight。镂空字或非白色文字应调整颜色和 alpha 筛选条件。
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_layout_tools.py` 运行检查工具的反例回归测试。测试数据创建在临时目录。
 

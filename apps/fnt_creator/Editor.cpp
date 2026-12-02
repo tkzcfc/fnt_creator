@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <iostream>
 #include "Utils.h"
+#include "UiFont.h"
 
 namespace fs = std::filesystem;
 using namespace editor_io;
@@ -264,11 +265,7 @@ void Editor::setupFonts(float contentScale)
     // 没有中文字体：使用 ImGui 默认字体，界面显示英文
     m_uiFontPath.clear();
     m_chinese = false;
-    io.Fonts->Clear();
-    ImFontConfig cfg;
-    cfg.SizePixels = 13.0f * m_uiFontSize / 16.0f;
-    io.Fonts->AddFontDefault(&cfg);
-    io.Fonts->Build();
+    buildUiFont({});
     std::cout << "No Chinese UI font found, using the default font (English UI)" << std::endl;
 }
 
@@ -291,8 +288,15 @@ bool Editor::buildUiFont(const fs::path& path)
     cfg.OversampleH = 1;
     cfg.OversampleV = 1;
     cfg.PixelSnapH = true;
-    ImFont* font = io.Fonts->AddFontFromFileTTF(pathToUtf8(path).c_str(), m_uiFontSize, &cfg, s_glyphRanges.Data);
-    if (font == nullptr || !io.Fonts->Build())
+    ImFont* font = nullptr;
+    if (path.empty())
+    {
+        cfg.SizePixels = 13.0f * m_uiFontSize / 16.0f;
+        font = io.Fonts->AddFontDefault(&cfg);
+    }
+    else
+        font = io.Fonts->AddFontFromFileTTF(pathToUtf8(path).c_str(), m_uiFontSize, &cfg, s_glyphRanges.Data);
+    if (font == nullptr || !io.Fonts->Build() || !addUiFallbackGlyphs(*io.Fonts, *font, m_extraGlyphs))
     {
         std::cerr << "failed to load UI font: " << pathToUtf8(path) << std::endl;
         io.Fonts->Clear();
@@ -307,7 +311,7 @@ void Editor::rebuildFontsIfNeeded()
         return;
     m_fontRebuildPending = false;
 
-    if (!m_chinese || !buildUiFont(m_uiFontPath))
+    if (!buildUiFont(m_uiFontPath))
         return;
 
     ImGui_ImplOpenGL3_DestroyFontsTexture();
@@ -316,7 +320,7 @@ void Editor::rebuildFontsIfNeeded()
 
 void Editor::ensureGlyphs(const char* text)
 {
-    if (!m_chinese || text == nullptr)
+    if (text == nullptr)
         return;
 
     ImGuiIO& io = ImGui::GetIO();
@@ -332,8 +336,7 @@ void Editor::ensureGlyphs(const char* text)
         if (n <= 0)
             break;
         p += n;
-        // ImWchar 是 16 位，只能显示 BMP 内的字
-        if (c < 0x80 || c > 0xFFFF)
+        if (c < 0x80 || c > IM_UNICODE_CODEPOINT_MAX)
             continue;
         if (m_extraGlyphs.count(c) != 0 || font->FindGlyphNoFallback((ImWchar)c) != nullptr)
             continue;
