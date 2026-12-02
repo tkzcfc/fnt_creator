@@ -4,11 +4,12 @@
 
 
 
-using Duration = std::chrono::duration<float, std::milli>;
-using TimePoint = std::chrono::high_resolution_clock::time_point;
-
 class Clock
 {
+	// Keep aliases local to avoid colliding with macOS SDK types (Duration).
+	using Duration = std::chrono::duration<float, std::milli>;
+	using TimePoint = std::chrono::high_resolution_clock::time_point;
+
 public:
 
 	Clock();

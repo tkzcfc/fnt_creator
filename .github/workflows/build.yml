@@ -2,33 +2,49 @@ name: build
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: '构建平台（custom 可指定多个目标）'
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - linux
+          - macos
+          - windows
+          - custom
+      targets:
+        description: '仅 custom：逗号分隔，如 macos-arm64,windows-x64；也支持 linux/macos/windows'
+        type: string
+        required: false
+        default: ''
 
 jobs:
+  prepare:
+    name: Select build targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select platforms
+        id: select
+        env:
+          BUILD_PLATFORM: ${{ inputs.platform }}
+          BUILD_TARGETS: ${{ inputs.targets }}
+        run: |
+          matrix="$(python3 tools/build_matrix.py --platform "$BUILD_PLATFORM" --targets "$BUILD_TARGETS")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
   build:
+    needs: prepare
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: linux-x64
-            os: ubuntu-latest
-          - name: linux-arm64
-            os: ubuntu-24.04-arm
-          - name: macos-arm64
-            os: macos-latest
-            cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64
-          - name: macos-x64
-            os: macos-latest
-            cmake_args: -DCMAKE_OSX_ARCHITECTURES=x86_64
-            cross: true
-          - name: windows-x64
-            os: windows-latest
-            cmake_args: -A x64
-          - name: windows-arm64
-            os: windows-latest
-            cmake_args: -A ARM64
-            cross: true
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +71,24 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
 
       - name: Build
-        run: cmake --build build --config Release --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          if cmake --build build --config Release --parallel 2>&1 | tee build/build.log; then
+            exit 0
+          fi
+          echo "::group::Compiler errors"
+          grep -n -C 3 -E 'error:|error [A-Z]+[0-9]+' build/build.log || true
+          echo "::endgroup::"
+          exit 1
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.name }}
+          path: build/build.log
+          if-no-files-found: ignore
 
       # 用示例配置实际生成一次字体（交叉编译的目标无法在当前机器上运行）
       - name: Smoke test

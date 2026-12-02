@@ -112,6 +112,13 @@
 
 支持 Windows / Linux / macOS（x64 与 arm64）。需要 CMake 3.24+ 和支持 C++20 的编译器（MSVC 2022 / GCC 11+ / Clang 14+）。
 
+GitHub Actions 仅支持手动触发。在 **Actions → build → Run workflow** 中：
+
+- `platform` 选择 `all` 构建全部 6 个目标，或选择 `linux`、`macos`、`windows` 构建对应系统的 x64 和 arm64。
+- 只构建某个架构或组合多个平台时，选择 `custom`，在 `targets` 中填写逗号分隔的目标，例如 `macos-arm64`、`macos-arm64,windows-x64` 或 `linux,macos`。
+- 可用架构目标：`linux-x64`、`linux-arm64`、`macos-x64`、`macos-arm64`、`windows-x64`、`windows-arm64`。无效或空的自定义列表会在开始编译前报错。
+- 编译失败时，日志末尾会汇总编译器错误，并提供对应的 `build-log-<目标>` 日志附件。
+
 Skia 使用 [JetBrains skia-pack](https://github.com/JetBrains/skia-pack/releases) 的预编译包（m116），在 CMake 配置时自动下载到 `build/_deps/`，不需要手动编译。
 
 ```bash
