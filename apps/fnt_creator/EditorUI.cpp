@@ -489,7 +489,7 @@ void Editor::drawFileSection()
     ImGui::TextDisabled("%s", tr("导出内容", "OUTPUT"));
     ImGui::BulletText("%s", tr("FNT 字形数据与 PNG 图集", "FNT glyph data and PNG textures"));
     ImGui::BulletText("%s", tr("包含项目中的所有页面", "Includes all project pages"));
-    ImGui::TextWrapped("%s", tr("导出使用顶部选择的渲染设备。预览仅显示当前页，导出会生成所有页面。", "Export uses the renderer selected above and generates every project page."));
+    ImGui::TextWrapped("%s", tr("导出使用「设置 → 渲染设备」选择的设备。预览仅显示当前页，导出会生成所有页面。", "Export uses the renderer selected in Settings and generates every project page."));
     ImGui::Spacing();
     ImGui::BeginDisabled(m_exporting);
     if (ImGui::Button(m_exporting ? tr("导出中…", "Exporting...") : tr("导出 FNT + PNG", "Export FNT + PNG"), ImVec2(-FLT_MIN, 0)))
@@ -803,6 +803,8 @@ void Editor::drawStyleSection(bool& refresh)
     helpMarker("按字体名加载字体和选择系统回退字体时使用粗体 / 斜体。使用字体文件时不会额外加粗或倾斜。",
                "Select bold / italic styles when loading fonts by name or falling back to system fonts. Font files are not made bold or italic.");
 
+    refresh |= drawGlyphBackgroundControls();
+    ImGui::Separator();
     refresh |= imguiColor(tr("文字颜色", "Text color"), &style.color);
     helpMarker("文字颜色，#RRGGBBAA。开启渐变时使用渐变颜色。", "Text color, #RRGGBBAA. The gradient colors are used when the gradient is on.");
     refresh |= imguiTextEffect("text_effect", style.effect);
@@ -894,9 +896,6 @@ void Editor::drawAtlasSettingsSection(bool& refresh)
 void Editor::drawAdvancedSection(bool& refresh, bool& styleRefresh)
 {
     auto& style = m_config.text_style;
-
-    styleRefresh |= imguiColor(tr("图集背景色", "Background"), &style.background_color);
-    helpMarker("图集背景色，#RRGGBBAA，默认透明。", "Atlas background color, #RRGGBBAA. Transparent by default.");
 
     if (ImGui::SliderFloat(tr("描边画笔倍数", "Outline scale"), &style.outline_thickness_render_scale, 0.5f, 4.0f, "%.2f"))
     {
@@ -1080,6 +1079,43 @@ void Editor::drawAtlasToolbar()
 // 排版预览：按 Cocos 的规则用生成的 fnt 数据排版
 // ---------------------------------------------------------------------------
 
+// 图集底色会被烘焙进每个字形，预览和导出必须保持一致。
+bool Editor::drawGlyphBackgroundControls()
+{
+    bool changed = imguiColor(tr("字形底色", "Glyph background"), &m_config.text_style.background_color);
+    const SkColor color = stringToSkColor(m_config.text_style.background_color);
+    float opacity = SkColorGetA(color) * 100.0f / 255.0f;
+    if (ImGui::SliderFloat(tr("底色不透明度", "Background opacity"), &opacity, 0.0f, 100.0f, "%.0f%%"))
+    {
+        m_config.text_style.background_color = rgbaToHex(SkColorGetR(color), SkColorGetG(color), SkColorGetB(color), (int)std::lround(opacity * 255.0f / 100.0f));
+        changed = true;
+    }
+    ImGui::BeginDisabled(opacity == 0);
+    if (ImGui::Button(tr("一键透明（去掉矩形）", "Clear background rectangles")))
+    {
+        m_config.text_style.background_color = rgbaToHex(SkColorGetR(color), SkColorGetG(color), SkColorGetB(color), 0);
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    return changed;
+}
+
+void Editor::drawPreviewBackgroundControls()
+{
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 12);
+    ImGui::TextDisabled("%s", tr("字形底色 · 影响图集和导出", "Glyph background - also exported"));
+    if (drawGlyphBackgroundControls())
+    {
+        m_currentPreset = -1;
+        m_styleBeforePreset.reset();
+        markChanged();
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", tr("画布背景 · 仅预览", "Canvas background - preview only"));
+    ImGui::ColorEdit3(tr("画布颜色", "Canvas color"), m_previewBgColor, ImGuiColorEditFlags_DisplayHex);
+    ImGui::PopItemWidth();
+}
+
 void Editor::drawPreviewWindow()
 {
     const float fontSize = ImGui::GetFontSize();
@@ -1095,19 +1131,16 @@ void Editor::drawPreviewWindow()
     ImGui::SameLine();
     ImGui::SetNextItemWidth(fontSize * 5);
     ImGui::SliderFloat(tr("缩放", "Scale"), &m_previewScale, 0.25f, 4.0f, "%.2fx");
-    ImGui::SameLine();
-    if (ImGui::Button(tr("选项", "Options"))) ImGui::OpenPopup("##preview_options");
-    if (ImGui::BeginPopup("##preview_options"))
+    const float backgroundWidth = ImGui::CalcTextSize(tr("背景…", "Background...")).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float contentRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + backgroundWidth <= contentRight)
+        ImGui::SameLine();
+    if (ImGui::Button(tr("背景…", "Background..."))) ImGui::OpenPopup("##preview_background");
+    if (ImGui::BeginPopup("##preview_background"))
     {
-        ImGui::Checkbox(tr("基线", "Baseline"), &m_previewShowBaseline);
-        ImGui::Checkbox(tr("行高线", "Line height"), &m_previewShowLineHeight);
-        ImGui::Checkbox(tr("字形边框", "Glyph cells"), &m_previewShowBoxes);
-        ImGui::ColorEdit3(tr("背景", "Background"), m_previewBgColor, ImGuiColorEditFlags_NoInputs);
-        ImGui::Separator();
-        ImGui::TextWrapped("%s", tr("字距对应 Cocos spacingX。绿色为行高线，红色为基线。仅影响预览。", "Spacing corresponds to Cocos spacingX. Green: line height. Red: baseline. These options affect the preview only."));
+        drawPreviewBackgroundControls();
         ImGui::EndPopup();
     }
-
     if (!m_result.valid || !m_texture || m_texture->texture_id() == 0)
     {
         ImGui::TextDisabled("%s", tr("等待生成结果以预览排版", "Waiting for generated glyphs"));

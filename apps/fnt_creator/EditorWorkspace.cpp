@@ -77,6 +77,7 @@ void Editor::setupTheme()
     c[ImGuiCol_TextDisabled] = ImVec4(0.47f, 0.53f, 0.62f, 1);
     c[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.067f, 0.09f, 1);
     c[ImGuiCol_ChildBg] = ImVec4(0.085f, 0.10f, 0.13f, 1);
+    c[ImGuiCol_MenuBarBg] = ImVec4(0.085f, 0.10f, 0.13f, 1);
     c[ImGuiCol_PopupBg] = ImVec4(0.10f, 0.12f, 0.16f, 1);
     c[ImGuiCol_Border] = ImVec4(0.17f, 0.20f, 0.25f, 1);
     c[ImGuiCol_FrameBg] = ImVec4(0.13f, 0.16f, 0.20f, 1);
@@ -148,7 +149,7 @@ void Editor::imguiDraw()
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_MenuBar;
     ImGui::Begin("##application", nullptr, flags);
     drawApplicationHeader();
     ImGui::Spacing();
@@ -185,115 +186,105 @@ void Editor::imguiDraw()
 
 void Editor::drawApplicationHeader()
 {
-    const float unit = ImGui::GetFontSize();
-    const ImVec2 start = ImGui::GetCursorPos();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(accent, "FNT");
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Creator");
-    ImGui::SameLine(0, unit * 1.5f);
-    const std::string title = m_configPath.empty() ? tr("未命名项目", "Untitled project") : pathToUtf8(m_configPath.filename());
-    ensureGlyphs(title);
-    // 文件名限制在操作按钮以左的区域，完整路径通过悬停查看。
-    ImGui::BeginChild("##document_title", ImVec2(std::max(unit * 5, ImGui::GetContentRegionAvail().x - unit * 21), ImGui::GetFrameHeight()), false, ImGuiWindowFlags_NoScrollbar);
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s%s", title.c_str(), m_dirty ? " *" : "");
-    if (ImGui::IsItemHovered() && !m_configPath.empty())
-        ImGui::SetTooltip("%s", pathToUtf8(m_configPath).c_str());
-    ImGui::EndChild();
-    ImGui::SameLine();
     const auto& io = ImGui::GetIO();
-    const bool save = (io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_S, false);
-    const bool saveAs = save && io.KeyShift;
-    if (ImGui::Button(tr("保存", "Save"), ImVec2(unit * 5, 0)) || (save && !saveAs))
+    const bool saveShortcut = (io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_S, false);
+    bool saveAs = saveShortcut && io.KeyShift;
+    bool save = saveShortcut && !io.KeyShift;
+    if (ImGui::BeginMenuBar())
     {
-        if (m_configPath.empty()) m_openSaveAs = true;
-        else saveConfigTo(m_configPath);
+        ImGui::TextColored(accent, "FNT Creator");
+        if (ImGui::BeginMenu(tr("文件###file_menu", "File###file_menu")))
+        {
+            save |= ImGui::MenuItem(tr("保存", "Save"), "Ctrl+S");
+            saveAs |= ImGui::MenuItem(tr("另存为…", "Save as..."), "Ctrl+Shift+S");
+            ImGui::Separator();
+            if (ImGui::MenuItem(m_exporting ? tr("导出中…", "Exporting...") : tr("导出 FNT + PNG", "Export FNT + PNG"), nullptr, false, !m_exporting))
+            {
+                m_section = Section::Export;
+                startExport();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(tr("视图###view_menu", "View###view_menu")))
+        {
+            const char* zh[] = { "双预览", "仅图集", "仅排版" };
+            const char* en[] = { "Split preview", "Atlas only", "Typeset only" };
+            for (int i = 0; i < 3; ++i)
+            {
+                if (ImGui::MenuItem(tr(zh[i], en[i]), nullptr, m_preferences.workspaceView == i))
+                {
+                    m_preferences.workspaceView = i;
+                    m_atlasNeedFit = true;
+                    m_preferencesChanged = true;
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::BeginMenu(tr("排版辅助线", "Typeset guides")))
+            {
+                ImGui::MenuItem(tr("基线", "Baseline"), nullptr, &m_previewShowBaseline);
+                ImGui::MenuItem(tr("行高线", "Line height"), nullptr, &m_previewShowLineHeight);
+                ImGui::MenuItem(tr("字形边框", "Glyph cells"), nullptr, &m_previewShowBoxes);
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(tr("设置###settings_menu", "Settings###settings_menu")))
+        {
+            if (ImGui::BeginMenu(tr("渲染设备", "Renderer")))
+            {
+                drawRenderSelector();
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu(tr("语言 / Language###language_menu", "Language###language_menu")))
+            {
+                if (ImGui::MenuItem("English", nullptr, !m_useChinese)) setLanguage(false);
+                if (ImGui::MenuItem(m_chinese ? "简体中文" : "Chinese (font required)", nullptr, m_useChinese, m_chinese))
+                    setLanguage(true);
+                if (!m_chinese)
+                    ImGui::TextUnformatted("Set FNT_CREATOR_UI_FONT to a CJK font to enable Chinese.");
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        const std::string title = m_configPath.empty() ? tr("未命名项目", "Untitled project") : pathToUtf8(m_configPath.filename());
+        ensureGlyphs(title);
+        ImGui::Dummy(ImVec2(ImGui::GetFontSize(), 0));
+        ImGui::TextDisabled("%s%s", title.c_str(), m_dirty ? " *" : "");
+        if (ImGui::IsItemHovered() && !m_configPath.empty())
+            ImGui::SetTooltip("%s", pathToUtf8(m_configPath).c_str());
+        ImGui::EndMenuBar();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl / Cmd + S");
-    ImGui::SameLine();
-    if (ImGui::Button(tr("另存为", "Save as"), ImVec2(unit * 5.5f, 0)) || saveAs)
-        m_openSaveAs = true;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(m_exporting);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.43f, 0.46f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.54f, 0.56f, 1));
-    if (ImGui::Button(m_exporting ? tr("导出中…", "Exporting...") : tr("导出字体", "Export font"), ImVec2(unit * 8, 0)))
-    {
-        m_section = Section::Export;
-        startExport();
-    }
-    ImGui::PopStyleColor(2);
-    ImGui::EndDisabled();
-
-    ImGui::SetCursorPos(ImVec2(start.x, start.y + ImGui::GetFrameHeight() + unit * 0.7f));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", tr("位图字体工作台", "Bitmap font workspace"));
-    ImGui::SameLine(std::max(unit * 19, ImGui::GetWindowContentRegionMax().x - unit * 36));
-    ImGui::TextDisabled("%s", tr("渲染设备", "Renderer"));
-    ImGui::SameLine();
-    drawRenderSelector();
-    ImGui::SameLine(0, unit);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", tr("语言", "Language"));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(unit * 7);
-    const char* language = m_useChinese ? tr("简体中文", "Chinese") : "English";
-    if (ImGui::BeginCombo("##language", language))
-    {
-        if (ImGui::Selectable("English", !m_useChinese)) setLanguage(false);
-        ImGui::BeginDisabled(!m_chinese);
-        if (ImGui::Selectable(m_chinese ? tr("简体中文", "Chinese (Simplified)") : "Chinese (font required)", m_useChinese))
-            setLanguage(true);
-        ImGui::EndDisabled();
-        if (!m_chinese)
-            ImGui::TextWrapped("Install a CJK font or set FNT_CREATOR_UI_FONT to enable Chinese.");
-        ImGui::EndCombo();
-    }
-    ImGui::Spacing();
-    ImGui::Separator();
+    if (saveAs || (save && m_configPath.empty())) m_openSaveAs = true;
+    else if (save) saveConfigTo(m_configPath);
 }
 
 void Editor::drawRenderSelector()
 {
     const bool gpuAvailable = m_gen && m_gen->supportGPU();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-    const char* selected = !m_config.use_gpu ? "CPU" : gpuAvailable ? "GPU / OpenGL" : tr("GPU → CPU", "GPU > CPU");
-    if (ImGui::BeginCombo("##render_device", selected))
+    if (ImGui::MenuItem("CPU", nullptr, !m_config.use_gpu) && m_config.use_gpu)
     {
-        if (ImGui::Selectable("CPU", !m_config.use_gpu) && m_config.use_gpu)
-        {
-            m_config.use_gpu = false;
-            markChanged();
-        }
-        ImGui::BeginDisabled(!gpuAvailable);
-        if (ImGui::Selectable("GPU / OpenGL", m_config.use_gpu) && !m_config.use_gpu)
-        {
-            m_config.use_gpu = true;
-            markChanged();
-        }
-        ImGui::EndDisabled();
-        if (!gpuAvailable) ImGui::TextDisabled("%s", tr("GPU 不可用，当前使用 CPU", "GPU unavailable; using CPU"));
-        ImGui::EndCombo();
+        m_config.use_gpu = false;
+        markChanged();
     }
-    if (ImGui::IsItemHovered())
+    if (ImGui::MenuItem("GPU / OpenGL", nullptr, m_config.use_gpu, gpuAvailable) && !m_config.use_gpu)
     {
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-        ImGui::TextUnformatted(tr("同时用于实时预览和导出。CPU 在后台渲染；GPU 使用 OpenGL。GPU 不可用或图集超出设备限制时自动使用 CPU。",
-            "Applies to preview and export. CPU renders in the background; GPU uses OpenGL. CPU is used when GPU is unavailable or atlas dimensions exceed device limits."));
-        const auto* renderer = glGetString(GL_RENDERER);
-        if (renderer) ImGui::Text("OpenGL: %s", reinterpret_cast<const char*>(renderer));
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
+        m_config.use_gpu = true;
+        markChanged();
     }
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24);
+    ImGui::TextDisabled("%s", tr("同时用于预览和导出", "Applies to preview and export"));
+    if (!gpuAvailable)
+        ImGui::TextDisabled("%s", tr("GPU 不可用，自动使用 CPU", "GPU unavailable; using CPU"));
+    ImGui::PopTextWrapPos();
 }
 
 void Editor::drawNavigation()
 {
     const float unit = ImGui::GetFontSize();
-    ImGui::TextDisabled("%s", tr("项目", "PROJECT"));
+    ImGui::TextDisabled("%s", tr("编辑", "EDIT"));
     ImGui::Spacing();
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
     const char* zh[] = { "文字与字体", "外观效果", "效果预设", "字距行距", "图集设置", "导出", "高级" };
     const char* en[] = { "Content", "Appearance", "Presets", "Spacing", "Atlas", "Export", "Advanced" };
     for (int i = 0; i < 7; ++i)
@@ -305,8 +296,16 @@ void Editor::drawNavigation()
             m_section = (Section)i;
         if (active) ImGui::PopStyleColor();
         ImGui::PopID();
-        if (i == 4) { ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing(); }
+        if (i == 4)
+        {
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", tr("输出与工具", "OUTPUT / TOOLS"));
+            ImGui::Spacing();
+        }
     }
+    ImGui::PopStyleVar();
     if (ImGui::GetContentRegionAvail().y > unit * 6)
     {
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - unit * 5);
@@ -319,28 +318,17 @@ void Editor::drawNavigation()
 void Editor::drawWorkspace()
 {
     const float unit = ImGui::GetFontSize();
-    const char* zh[] = { "双预览", "图集", "排版" };
-    const char* en[] = { "Split view", "Atlas", "Typeset" };
-    for (int i = 0; i < 3; ++i)
-    {
-        if (i) ImGui::SameLine();
-        ImGui::PushID(i);
-        if (m_preferences.workspaceView == i) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.32f, 0.35f, 1));
-        const bool selected = ImGui::Button(tr(zh[i], en[i]), ImVec2(unit * 6.2f, 0));
-        if (m_preferences.workspaceView == i) ImGui::PopStyleColor();
-        if (selected)
-        {
-            m_preferences.workspaceView = i;
-            m_atlasNeedFit = true;
-            m_preferencesChanged = true;
-        }
-        ImGui::PopID();
-    }
+    const char* zh[] = { "双预览", "图集预览", "排版预览" };
+    const char* en[] = { "Split preview", "Atlas preview", "Typeset preview" };
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr(zh[m_preferences.workspaceView], en[m_preferences.workspaceView]));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr("在顶部「视图」菜单中切换布局", "Change the layout in the View menu"));
     // 在任何视图下都能切页，不必切回文字模块。
     if (!m_config.pages.empty())
     {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(std::max(unit * 5, ImGui::GetContentRegionAvail().x));
+        ImGui::SetNextItemWidth(unit * 7);
         const std::string name = stringFormat(tr("第 %d 页", "Page %d"), m_showPage + 1);
         if (ImGui::BeginCombo("##workspace_page", name.c_str()))
         {

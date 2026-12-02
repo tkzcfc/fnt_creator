@@ -110,6 +110,8 @@ private:
 	void drawAtlasView();
 	void drawAtlasToolbar();
 	void drawPreviewWindow();
+	bool drawGlyphBackgroundControls();
+	void drawPreviewBackgroundControls();
 	// 图集画布的实际可用区域
 	void atlasViewRect(ImVec2& min, ImVec2& max) const;
 	void fitAtlasToView(bool allowEnlarge);

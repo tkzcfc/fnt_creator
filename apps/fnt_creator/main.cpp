@@ -36,7 +36,7 @@ const char* templateConfigStr = R"(
     "text_style": {
         "font_size": 40,
         "color": "#FFFFFFFF",
-        "background_color": "#CE626232",
+        "background_color": "#00000000",
         "is_italic": false,
         "outline_thickness": 5,
         "outline_thickness_render_scale": 2,
