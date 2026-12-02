@@ -86,7 +86,12 @@ int main(int argc, char* const argv[])
         bool ok = false;
         {
             FntGen gen;
-            ok = gen.run(config);
+            std::error_code ec;
+            const auto projectPath = std::filesystem::absolute(std::filesystem::path(configFileName), ec);
+            if (ec)
+                std::cerr << "Cannot resolve project directory: " << ec.message() << std::endl;
+            else
+                ok = gen.run(config, projectPath.parent_path());
         }
         if (window)
             glfwDestroyWindow(window);

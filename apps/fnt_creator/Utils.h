@@ -28,6 +28,7 @@ int getMinWidth(const FntPage& page, const GenerateConfig& config);
 // 写入每个字的 x/y，返回图集高度。计算图集尺寸和最终绘制都使用这里的结果
 int layoutGlyphs(FntPage& page, const GenerateConfig& config, int atlasWidth);
 
+// 稳定去重：先按 chars 数组顺序，再按 text 首次出现顺序；不按码点或字形尺寸排序。
 std::vector<char32_t> collectCodepoints(const PageConfig& config);
 
 // 获取字符的原始度量信息（度量包围盒和步进）

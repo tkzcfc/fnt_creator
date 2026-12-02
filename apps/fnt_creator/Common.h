@@ -28,10 +28,12 @@ struct PageConfig
 	// 是否固定宽度对齐(按最大字符宽度)
     bool fixed_width_alignment;
     std::string text;
+    // 非空时从该 UTF-8 文件读取文字，替代 text；相对路径基于项目配置文件目录。
+    std::string text_file;
     std::vector<uint32_t> chars;
     std::vector<std::string> fonts;
 };
-AJSON(PageConfig, fixed_width_alignment, text, chars, fonts);
+AJSON(PageConfig, fixed_width_alignment, text, text_file, chars, fonts);
 
 struct Position
 {

@@ -144,8 +144,46 @@ if(FNT_CREATOR_BUILD_TESTS)
     endif()
     add_test(NAME label_preview COMMAND fnt_label_preview_tests)
 
+    add_executable(fnt_export_order_tests
+        tools/test_export_order.cpp
+        apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/TextSource.cpp
+        apps/fnt_creator/Utils.cpp
+        apps/fnt_creator/Clock.cpp
+        3rd/glad/src/glad.c
+    )
+    target_include_directories(fnt_export_order_tests PRIVATE
+        apps/fnt_creator 3rd/glad/include)
+    target_link_libraries(fnt_export_order_tests PRIVATE glfw skia)
+    if(MSVC)
+        target_compile_options(fnt_export_order_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME export_order COMMAND fnt_export_order_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
+
+    add_executable(fnt_text_source_tests
+        tools/test_text_sources.cpp
+        apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/TextSource.cpp
+        apps/fnt_creator/Utils.cpp
+        apps/fnt_creator/Clock.cpp
+        3rd/glad/src/glad.c
+    )
+    target_include_directories(fnt_text_source_tests PRIVATE
+        apps/fnt_creator 3rd/glad/include)
+    target_link_libraries(fnt_text_source_tests PRIVATE glfw skia)
+    if(MSVC)
+        target_compile_options(fnt_text_source_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME text_sources COMMAND fnt_text_source_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME text_source_cli
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_text_source_cli.py
+                $<TARGET_FILE:fnt_creator>)
+        set_tests_properties(text_source_cli PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
         add_test(NAME effect_presets
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_effect_presets.py)
         set_tests_properties(effect_presets PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")

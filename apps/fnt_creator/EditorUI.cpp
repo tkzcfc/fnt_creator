@@ -463,6 +463,14 @@ void Editor::drawFileSection()
     ImGui::TextDisabled("%s", tr("导出内容", "OUTPUT"));
     ImGui::BulletText("%s", tr("FNT 字形数据与 PNG 图集", "FNT glyph data and PNG textures"));
     ImGui::BulletText("%s", tr("包含项目中的所有页面", "Includes all project pages"));
+    ImGui::BulletText("%s", tr("稳定字符顺序", "Stable character order"));
+    helpMarker("按页面顺序生成；每页先按 chars 数组顺序，再按文字来源中首次出现的顺序。填写 text_file 时使用文件内容，否则使用内嵌 text。"
+               "重复字符只保留第一次成功匹配的字形。图集从左到右、从上到下排列，FNT 记录使用相同顺序。"
+               "本机相同配置和来源内容保持字符顺序；每次导出都会重新读取文字文件，文件内容变化时会更新结果。",
+               "Pages follow project order; each page uses chars first, then first occurrences in its text source. "
+               "A non-empty text_file replaces inline text. Duplicates keep the first successfully matched glyph. "
+               "Atlas cells and FNT records share this order. The same local configuration and source content keep "
+               "the same character order; every export rereads text files and reflects content changes.");
     ImGui::TextWrapped("%s", tr("导出使用「设置 → 渲染设备」选择的设备。预览仅显示当前页，导出会生成所有页面。", "Export uses the renderer selected in Settings and generates every project page."));
     ImGui::Spacing();
     ImGui::BeginDisabled(m_exporting);
@@ -666,22 +674,90 @@ void Editor::drawTextSection(bool& refresh)
 
     auto& page = pages[m_showPage];
 
-    // 文字
-    ImGui::TextUnformatted(tr("要生成的字", "Characters"));
-    helpMarker("要生成的字（UTF-8），重复的字只生成一次，换行符不生成。需要用码点补充的字（chars 字段）请在配置文件里填写。",
-               "Characters to generate (UTF-8). Duplicates are generated once. Code points (the chars field) can be added in the config file.");
+    // 文字来源。文件读取在生成任务中进行，界面只展示主线程保存的结果快照。
+    ImGui::Spacing();
+    ImGui::TextUnformatted(tr("文字文件（可选）", "Text file (optional)"));
+    helpMarker("填写 UTF-8 文字文件路径，可含 UTF-8 BOM；也可将 txt / text 文件拖到窗口。相对路径以配置文件所在目录为准；"
+               "尚未保存的项目以当前工作目录为准。填写后，文件内容替代本页的内嵌 text，chars 仍可补充码点。"
+               "按文件中首次出现的顺序去重，换行符不生成；来源文件不会被修改。文件修改后点击「重新读取」更新预览，"
+               "每次导出都会重新读取最新内容。清空路径即可恢复内嵌文字。",
+               "Enter a UTF-8 text file path (an optional UTF-8 BOM is supported), or drop a txt / text file onto the window. "
+               "Relative paths use the config directory, or the working directory for an unsaved project. "
+               "File content replaces this page's inline text; chars can still add code points. First occurrences are kept "
+               "and line breaks are skipped. The source file is never modified. Reload after editing the file to update "
+               "the preview; every export reads the latest content. Clear the path to restore inline text.");
+    ensureGlyphs(page.text_file);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    refresh |= ImGui::InputTextWithHint("##text_file", tr("留空使用内嵌文字", "Leave empty for inline text"), &page.text_file);
+
+    if (!page.text_file.empty())
+    {
+        if (ImGui::Button(tr("重新读取", "Reload file")))
+            requestRender();
+        ImGui::SameLine();
+        if (ImGui::Button(tr("使用内嵌文字", "Use inline text")))
+        {
+            page.text_file.clear();
+            refresh = true;
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted(page.text_file.empty() ? tr("要生成的字", "Characters") : tr("文件文字（去重预览）", "File characters (unique)"));
+    helpMarker("要生成的字（UTF-8），重复的字只生成一次，换行符不生成。需要用码点补充的字（chars 字段）请在配置文件里填写。"
+               "文件预览只显示该文件内去重后的文字；最终生成时还会与 chars 及其他页面一起去重，并匹配可用字体。",
+               "Characters to generate (UTF-8). Duplicates are generated once and line breaks are skipped. "
+               "Code points (the chars field) can be added in the config file. The file preview deduplicates this "
+               "file only; generation also deduplicates against chars and other pages and matches available fonts.");
     if (m_result.valid && m_result.page == m_showPage)
-    {
-        ImGui::SameLine();
         ImGui::TextDisabled(tr("已生成 %d 个字", "%d glyphs"), (int)m_result.glyphs.size());
-    }
     if (!page.chars.empty())
-    {
-        ImGui::SameLine();
         ImGui::TextDisabled(tr("另有 %d 个码点（chars）", "+%d code points (chars)"), (int)page.chars.size());
+
+    if (page.text_file.empty())
+    {
+        ensureGlyphs(page.text);
+        refresh |= ImGui::InputTextMultiline("##text", &page.text, ImVec2(-FLT_MIN, fontSize * 6.0f));
     }
-    ensureGlyphs(page.text);
-    refresh |= ImGui::InputTextMultiline("##text", &page.text, ImVec2(-FLT_MIN, fontSize * 6.0f));
+    else
+    {
+        const TextFileInfo* source = nullptr;
+        for (const auto& file : m_result.textFiles)
+        {
+            if (file.configIndex == m_showPage && file.file == page.text_file)
+            {
+                source = &file;
+                break;
+            }
+        }
+        if (!source)
+        {
+            ImGui::TextWrapped("%s", tr("等待读取文件…", "Waiting to read the file..."));
+        }
+        else
+        {
+            if (!source->resolvedPath.empty())
+            {
+                ensureGlyphs(source->resolvedPath);
+                ImGui::TextWrapped(tr("读取位置：%s", "Reading from: %s"), source->resolvedPath.c_str());
+            }
+            if (!source->error.empty())
+            {
+                ensureGlyphs(source->error);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.45f, 1.0f));
+                ImGui::TextWrapped("%s", tr("文件读取失败，导出将停止。", "File could not be read; export will stop."));
+                ImGui::TextWrapped("%s", source->error.c_str());
+                ImGui::PopStyleColor();
+            }
+            else
+            {
+                ImGui::TextWrapped(tr("读取 %zu 个字符，去重后 %zu 个", "Read %zu characters; %zu unique"), source->characterCount, source->uniqueCount);
+                ensureGlyphs(source->text);
+                std::string preview = source->text;
+                ImGui::InputTextMultiline("##file_characters", &preview, ImVec2(-FLT_MIN, fontSize * 6.0f), ImGuiInputTextFlags_ReadOnly);
+            }
+        }
+    }
 
     refresh |= ImGui::Checkbox(tr("等宽", "Fixed width"), &page.fixed_width_alignment);
     helpMarker("本页所有字的格子按最宽的字居中补齐，xadvance 取最大值。适合数字。",

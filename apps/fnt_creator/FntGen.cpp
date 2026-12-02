@@ -55,14 +55,25 @@ FntGen::~FntGen()
 {
 }
 
-bool FntGen::run(const GenerateConfig& inputConfig)
+bool FntGen::run(const GenerateConfig& inputConfig, const std::filesystem::path& textBaseDir)
 {
+    m_textFiles.clear();
+    m_lastError.clear();
     GenerateConfig config = inputConfig;
     normalizeConfig(config);
     clearPageRenderOpenglData();
+    // 先读取并验证所有来源文件，任何一页失败都不能开始写出图集，也不能使用旧缓存。
+    // 解析后的 text 参与下方匹配缓存键，因此同一路径内容改变后也会重新匹配。
+    if (!resolveTextFiles(config, textBaseDir, m_textFiles, m_lastError))
+    {
+        m_fntInfo.pages.clear();
+        std::cerr << m_lastError << std::endl;
+        return false;
+    }
     if (!m_isEditorMode && config.output_file.empty())
     {
-        std::cerr << "output_file is empty" << std::endl;
+        m_lastError = "output_file is empty";
+        std::cerr << m_lastError << std::endl;
         return false;
     }
     m_outFileName = config.output_file;
@@ -111,7 +122,8 @@ bool FntGen::run(const GenerateConfig& inputConfig)
         }
         if (m_fntInfo.pages.empty())
         {
-            std::cerr << "No glyphs generated: check page text and available fonts" << std::endl;
+            m_lastError = "No glyphs generated: check page text and available fonts";
+            std::cerr << m_lastError << std::endl;
             return false;
         }
         computeLineMetrics(config);
@@ -126,14 +138,20 @@ bool FntGen::run(const GenerateConfig& inputConfig)
 
         // 生成图片
         if (!draw(config))
+        {
+            m_lastError = "Failed to render font atlas; see console output";
             break;
+        }
 
         clock.update();
         printf("draw text time: %.2fs(%dms)\n", clock.getDeltaTimeInSecs(), (int)clock.getDeltaTime());
 
         // 保存字体
         if (!saveFont(config))
+        {
+            m_lastError = "Failed to save FNT file; see console output";
             break;
+        }
 
         clock.update();
         printf("save font time: %.2fs(%dms)\n", clock.getDeltaTimeInSecs(), (int)clock.getDeltaTime());

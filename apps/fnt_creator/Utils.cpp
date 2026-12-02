@@ -211,24 +211,17 @@ std::vector<char32_t> collectCodepoints(const PageConfig& config)
 
     codepoints.reserve(utf8_text.size() + config.chars.size());
 
+    // set 只用于判断重复，输出始终按输入顺序追加，不能按字形大小或字体分组重排。
+    // 固定规则：先 chars 数组，再 text 中首次出现的码点（包括补充平面字符）。
+    auto append = [&](char32_t codepoint)
+    {
+        if (charSet.insert(codepoint).second)
+            codepoints.push_back(codepoint);
+    };
     for (auto c : config.chars)
-    {
-        char32_t codepoint = (char32_t)c;
-        if (charSet.count(codepoint) == 0)
-        {
-            charSet.insert(codepoint);
-            codepoints.push_back(codepoint);
-        }
-    }
-
-    for_each(utf8_text.begin(), utf8_text.end(), [&](char32_t codepoint) 
-    {
-        if (charSet.count(codepoint) == 0)
-        {
-            charSet.insert(codepoint);
-            codepoints.push_back(codepoint);
-        }
-    });
+        append((char32_t)c);
+    for (char32_t codepoint : utf8_text)
+        append(codepoint);
 
     return codepoints;
 }

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Common.h"
+#include "TextSource.h"
 
 struct PageRenderOpenglData
 {
@@ -18,8 +19,9 @@ public:
 
 	~FntGen();
 
-	// 统一校验/归一化配置的副本，不修改调用方的设置。
-	bool run(const GenerateConfig& config);
+	// 统一校验/归一化配置的副本，不修改调用方的设置；每次重新读取文字来源文件。
+	// textBaseDir 为配置文件目录，省略时使用当前工作目录。
+	bool run(const GenerateConfig& config, const std::filesystem::path& textBaseDir = {});
 
 	void setEditorMode(bool value) { m_isEditorMode = value; }
 
@@ -42,6 +44,9 @@ public:
 
 	// 最近一次匹配字体时加载失败的字体（配置里写的路径或字体名）
 	const std::vector<std::string>& getFailedFonts() const { return m_failedFonts; }
+
+	const std::vector<TextFileInfo>& getTextFiles() const { return m_textFiles; }
+	const std::string& getLastError() const { return m_lastError; }
 
 private:
 
@@ -73,6 +78,8 @@ private:
 	std::string m_outFileName;
 	FntInfo m_fntInfo;
 	std::vector<std::string> m_failedFonts;
+	std::vector<TextFileInfo> m_textFiles;
+	std::string m_lastError;
 
 	// 上次匹配字体的参数和结果（m_fntInfo.pages 中每页的 glyphs 和对应的配置页下标）
 	std::string m_matchKey;

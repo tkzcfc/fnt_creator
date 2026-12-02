@@ -426,19 +426,20 @@ void Editor::startRender()
 
     // 后台线程使用配置的副本，主线程可以继续修改 m_config
     GenerateConfig config = m_config;
-    // FntGen::run 统一归一化预览和导出使用的参数。
+    const fs::path textBaseDir = configDir();
+    // 文件读取与归一化在运行副本上完成，不把文件内容写回项目。
     if (m_gen->supportGPU() && config.use_gpu)
     {
         // GPU 渲染使用主线程的 OpenGL 上下文，只能同步执行
-        const bool ok = m_gen->run(config);
+        const bool ok = m_gen->run(config, textBaseDir);
         finishRender(ok, nowSeconds() - m_renderStartTime);
     }
     else
     {
         m_fntRenderBusy = true;
         FntGen* gen = m_gen.get();
-        m_fntRenderTask = async::spawn([gen, config] {
-            return gen->run(config);
+        m_fntRenderTask = async::spawn([gen, config, textBaseDir] {
+            return gen->run(config, textBaseDir);
         });
     }
 }
@@ -447,11 +448,20 @@ void Editor::finishRender(bool ok, double seconds)
 {
     m_lastRenderSeconds = seconds;
     if (ok)
+    {
+        const bool hadFileError = std::any_of(m_result.textFiles.begin(), m_result.textFiles.end(),
+            [](const TextFileInfo& file) { return !file.error.empty(); });
         takeRenderResult();
+        if (hadFileError)
+            setMessage(tr("文字文件已重新读取", "Text file reloaded"), false);
+    }
     else
     {
         m_result = RenderResult();
-        setMessage(tr("生成失败，详细信息见控制台输出", "Generation failed, see the console output"), true);
+        m_result.page = m_renderingPage;
+        m_result.textFiles = m_gen->getTextFiles();
+        const std::string& error = m_gen->getLastError();
+        setMessage(error.empty() ? tr("生成失败，详细信息见控制台输出", "Generation failed, see the console output") : error, true);
     }
     m_gen->clearPageRenderOpenglData();
 }
@@ -465,6 +475,7 @@ void Editor::takeRenderResult()
     result.page = m_renderingPage;
     result.usedGPU = data.texture_id != 0;
     result.failedFonts = m_gen->getFailedFonts();
+    result.textFiles = m_gen->getTextFiles();
 
     const FntPage* page = nullptr;
     for (auto& p : info.pages)
@@ -550,19 +561,45 @@ fs::path Editor::resolveOutputPath() const
 
 bool Editor::saveConfigTo(const fs::path& path)
 {
-    std::string error;
-    if (!saveJson(path, m_config, &error))
+    std::error_code ec;
+    const fs::path destination = fs::absolute(path, ec).lexically_normal();
+    if (ec)
     {
-        setMessage(stringFormat(tr("保存失败：%s（%s）", "Save failed: %s (%s)"), pathToUtf8(path).c_str(), error.c_str()), true);
+        setMessage(stringFormat(tr("保存失败：%s（%s）", "Save failed: %s (%s)"), pathToUtf8(path).c_str(), ec.message().c_str()), true);
+        return false;
+    }
+    const fs::path oldDir = configDir().lexically_normal();
+    const bool dirChanged = oldDir != destination.parent_path();
+    GenerateConfig savedConfig = m_config;
+    if (dirChanged)
+    {
+        // 另存到其他目录时保留来源文件指向；只在保存成功后更新内存配置。
+        for (auto& page : savedConfig.pages)
+        {
+            if (page.text_file.empty()) continue;
+            const fs::path source = pathFromUtf8(page.text_file);
+            if (source.is_absolute()) continue;
+            const fs::path absoluteSource = (oldDir / source).lexically_normal();
+            const fs::path relativeSource = absoluteSource.lexically_relative(destination.parent_path());
+            page.text_file = pathToUtf8(relativeSource.empty() ? absoluteSource : relativeSource);
+        }
+    }
+    std::string error;
+    if (!saveJson(destination, savedConfig, &error))
+    {
+        setMessage(stringFormat(tr("保存失败：%s（%s）", "Save failed: %s (%s)"), pathToUtf8(destination).c_str(), error.c_str()), true);
         return false;
     }
 
-    const bool dirChanged = m_configPath.parent_path() != path.parent_path();
-    m_configPath = path;
+    m_config = std::move(savedConfig);
+    m_configPath = destination;
     m_dirty = false;
-    setMessage(stringFormat(tr("已保存：%s", "Saved: %s"), pathToUtf8(path).c_str()), false);
+    setMessage(stringFormat(tr("已保存：%s", "Saved: %s"), pathToUtf8(destination).c_str()), false);
     if (dirChanged)
+    {
         refreshPresets();
+        requestRender();
+    }
     return true;
 }
 
@@ -597,6 +634,7 @@ void Editor::startExport()
         return;
     }
     m_exportPath = out;
+    const fs::path textBaseDir = configDir();
 
     if (config.use_gpu)
     {
@@ -607,7 +645,8 @@ void Editor::startExport()
             // GPU 渲染只能在主线程执行
             ExportResult result;
             const double start = nowSeconds();
-            result.ok = m_exportGen->run(config);
+            result.ok = m_exportGen->run(config, textBaseDir);
+            result.error = m_exportGen->getLastError();
             result.pages = m_exportGen->getFntInfo().pages.size();
             result.seconds = nowSeconds() - start;
             finishExport(result);
@@ -618,11 +657,12 @@ void Editor::startExport()
     // CPU 渲染在后台线程执行。在后台线程创建 FntGen，它拿不到 OpenGL 上下文，只会用 CPU
     m_exporting = true;
     setMessage(tr("正在导出…", "Exporting..."), false);
-    m_exportTask = async::spawn([config] {
+    m_exportTask = async::spawn([config, textBaseDir] {
         ExportResult result;
         const double start = nowSeconds();
         FntGen gen;
-        result.ok = gen.run(config);
+        result.ok = gen.run(config, textBaseDir);
+        result.error = gen.getLastError();
         result.pages = gen.getFntInfo().pages.size();
         result.seconds = nowSeconds() - start;
         return result;
@@ -641,6 +681,7 @@ void Editor::pollExport()
     }
     catch (const std::exception& e)
     {
+        result.error = e.what();
         std::cerr << "export exception: " << e.what() << std::endl;
     }
     m_exporting = false;
@@ -656,7 +697,10 @@ void Editor::finishExport(const ExportResult& result)
     }
     else
     {
-        setMessage(stringFormat(tr("导出失败：%s，详细信息见控制台输出", "Export failed: %s, see the console output"), pathToUtf8(m_exportPath).c_str()), true);
+        if (!result.error.empty())
+            setMessage(stringFormat(tr("导出失败：%s", "Export failed: %s"), result.error.c_str()), true);
+        else
+            setMessage(stringFormat(tr("导出失败：%s，详细信息见控制台输出", "Export failed: %s, see the console output"), pathToUtf8(m_exportPath).c_str()), true);
     }
 }
 
@@ -779,31 +823,48 @@ void Editor::onDropFiles(int count, const char** paths)
     if (m_config.pages.empty())
         m_config.pages.push_back(PageConfig());
     m_showPage = std::clamp(m_showPage, 0, (int)m_config.pages.size() - 1);
-    auto& fonts = m_config.pages[m_showPage].fonts;
+    auto& page = m_config.pages[m_showPage];
+    auto& fonts = page.fonts;
 
     int added = 0;
     int ignored = 0;
+    bool assignedText = false;
+    bool changedText = false;
     for (int i = 0; i < count; ++i)
     {
-        // glfw 给出的路径是 UTF-8
+        // glfw 给出的路径是 UTF-8。每页支持一个文字文件，字体仍可一次拖入多个。
         const std::string path = paths[i];
-        if (!endsWithIgnoreCase(path, ".ttf") && !endsWithIgnoreCase(path, ".otf") && !endsWithIgnoreCase(path, ".ttc"))
+        if (endsWithIgnoreCase(path, ".ttf") || endsWithIgnoreCase(path, ".otf") || endsWithIgnoreCase(path, ".ttc"))
         {
-            ++ignored;
-            continue;
+            if (std::find(fonts.begin(), fonts.end(), path) != fonts.end()) continue;
+            fonts.push_back(path);
+            ensureGlyphs(path);
+            ++added;
         }
-        if (std::find(fonts.begin(), fonts.end(), path) != fonts.end())
-            continue;
-        fonts.push_back(path);
-        ensureGlyphs(path);
-        ++added;
+        else if (!assignedText && (endsWithIgnoreCase(path, ".txt") || endsWithIgnoreCase(path, ".text")))
+        {
+            const fs::path source = pathFromUtf8(path);
+            const fs::path relative = source.lexically_relative(configDir());
+            const std::string stored = pathToUtf8(relative.empty() ? source : relative);
+            changedText = page.text_file != stored;
+            page.text_file = stored;
+            ensureGlyphs(stored);
+            assignedText = true;
+        }
+        else
+            ++ignored;
     }
 
-    if (added > 0)
+    if (added > 0 || changedText)
         markChanged();
+    else if (assignedText)
+        requestRender();
 
     if (ignored > 0)
-        setMessage(stringFormat(tr("已添加 %d 个字体，忽略了 %d 个不是 ttf/otf/ttc 的文件", "Added %d font(s), ignored %d file(s) that are not ttf/otf/ttc"), added, ignored), ignored > 0 && added == 0);
+        setMessage(stringFormat(tr("已添加 %d 个字体%s；忽略 %d 个文件（支持字体和每页一个 TXT）", "Added %d font(s)%s; ignored %d file(s) (fonts and one TXT per page supported)"),
+            added, assignedText ? tr("并设置文字文件", " and set the text file") : "", ignored), added == 0 && !assignedText);
+    else if (assignedText)
+        setMessage(stringFormat(tr("已设置第 %d 页的文字文件：%s", "Text file for page %d: %s"), m_showPage + 1, page.text_file.c_str()), false);
     else
         setMessage(stringFormat(tr("已添加 %d 个字体到第 %d 页", "Added %d font(s) to page %d"), added, m_showPage + 1), false);
 }

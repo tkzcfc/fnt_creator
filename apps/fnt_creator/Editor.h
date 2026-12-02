@@ -174,6 +174,7 @@ private:
 		int base = 0;
 		std::unordered_map<uint32_t, PreviewGlyph> glyphs;
 		std::vector<std::string> failedFonts;
+		std::vector<TextFileInfo> textFiles;
 	};
 	RenderResult m_result;
 	std::unique_ptr<Texture> m_texture;
@@ -205,6 +206,7 @@ private:
 		bool ok = false;
 		size_t pages = 0;
 		double seconds = 0.0;
+		std::string error;
 	};
 	std::unique_ptr<FntGen> m_exportGen;
 	bool m_exporting = false;
