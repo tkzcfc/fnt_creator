@@ -1,0 +1,20 @@
+{
+    "text_style": {
+        "font_size": 40,
+        "color": "#212121FF",
+        "shadows": [
+            {
+                "offsetx": 2,
+                "offsety": 3,
+                "blur_radius": 3,
+                "color": "#FF5722FE"
+            }
+        ],
+        "background_color": "",
+        "is_bold": false,
+        "is_italic": false,
+        "outline_thickness": 0,
+        "outline_thickness_render_scale": 1,
+        "outline_color": "#000000ff"
+    }
+}

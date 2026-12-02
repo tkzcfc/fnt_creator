@@ -1,11 +1,9 @@
 {
 	"use_gpu": 1,
 	"output_file": "montserrat_bold.fnt",
-	"spacing_horiz": 0,
-	"spacing_vert": 0,
 	"spacing_glyph_x": 1,
 	"spacing_glyph_y": 1,
-	"line_height_padding_adcance": 0,
+	"line_spacing": 0,
 	"glyph_padding_xadvance": 0,
 	"glyph_padding_yadvance": 0,
 	"glyph_padding_up": 0,
@@ -17,7 +15,6 @@
 	"padding_down": 0,
 	"padding_left": 0,
 	"is_NPOT": 0,
-	"is_fully_wrapped_mode": 1,
 	"max_width": 2048,
 	"is_draw_debug": 0,
 	"text_style": {

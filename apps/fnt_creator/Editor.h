@@ -1,11 +1,28 @@
 ﻿#pragma once
 
+#include <filesystem>
 #include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
 #include "Texture.h"
-#include "Shader.h"
 #include "Common.h"
 #include "FntGen.h"
+#include "EditorIO.h"
 #include "async++.h"
+
+#include <imgui.h>
+
+struct GLFWwindow;
+
+// 预设文件只保存 text_style；读取时也只用 text_style（可以直接用完整的配置文件当预设）
+struct PresetFile
+{
+	TextStyle text_style;
+};
+AJSON(PresetFile, text_style);
 
 class Editor
 {
@@ -14,43 +31,177 @@ public:
 
 	~Editor();
 
-	int run(const GenerateConfig& config);
+	// configPath 为空表示没有打开文件（使用内置模板），保存时需要另存为
+	int run(const GenerateConfig& config, const std::string& configPath);
+
+	// glfw 拖放回调
+	void onDropFiles(int count, const char** paths);
 
 private:
+	// ---- 界面字体和语言 (Editor.cpp) ----
 
-	bool init();
+	void setupFonts(float contentScale);
+	bool buildUiFont(const std::filesystem::path& path);
+	void rebuildFontsIfNeeded();
+	// 字体里缺少 text 中的字时，记下来在下一帧重建字体图集
+	void ensureGlyphs(const char* text);
+	void ensureGlyphs(const std::string& text) { ensureGlyphs(text.c_str()); }
+	// 有中文字体时返回中文，否则返回英文
+	const char* tr(const char* zh, const char* en);
+
+	// ---- 生成和预览 (Editor.cpp) ----
+
+	// 配置有修改（needRender 为 true 时还需要重新生成图集）
+	void markChanged(bool needRender = true);
+	// 只重新生成，不算修改配置（例如切换显示的页）
+	void requestRender();
+	void fntRender();
+	void startRender();
+	void finishRender(bool ok, double seconds);
+	// 把生成结果（纹理和字形数据）取到编辑器里
+	void takeRenderResult();
+
+	// ---- 文件 (Editor.cpp) ----
+
+	std::filesystem::path configDir() const;
+	// 相对路径的 output_file 相对于配置文件所在目录
+	std::filesystem::path resolveOutputPath() const;
+	bool saveConfigTo(const std::filesystem::path& path);
+	void startExport();
+	void pollExport();
+
+	void refreshPresets();
+	std::filesystem::path presetSaveDir() const;
+	void applyPreset(size_t index);
+	void saveCurrentAsPreset(bool overwrite);
+
+	// ---- 界面 (EditorUI.cpp) ----
 
 	void imguiDraw();
+	void drawSettingsWindow();
+	void drawFileSection();
+	void drawSaveAsPopup();
+	void drawPresetSection();
+	void drawTextSection(bool& refresh);
+	void drawFontSection(bool& refresh);
+	void drawStyleSection(bool& refresh);
+	void drawLayoutSection(bool& refresh);
+	void drawAtlasSettingsSection(bool& refresh);
+	void drawAdvancedSection(bool& refresh, bool& styleRefresh);
+	void drawAtlasView();
+	void drawAtlasToolbar();
+	void drawPreviewWindow();
+	// 图集视图可用的区域（设置窗口右边的部分）
+	void atlasViewRect(ImVec2& min, ImVec2& max) const;
+	void fitAtlasToView(bool allowEnlarge);
+	void setAtlasZoom(float zoom, const ImVec2& anchor);
 
-	void fntRender();
-
-	void openglDraw();
-
+	void helpMarker(const char* zh, const char* en);
 	bool imguiColor(const char* label, std::string* color);
-
-	bool imguiBlendMode(const char* label, std::string* model);
-
-	bool imguiTextEffect(const char* label, TextEffect& effect);
-
-	bool imguiTextShadows(const char* label, std::vector<TextShadow>& shadows);
+	bool imguiBlendMode(const char* label, std::string* mode);
+	bool imguiTextEffect(const char* id, TextEffect& effect);
+	bool imguiTextShadows(const char* id, std::vector<TextShadow>& shadows);
 
 private:
-
-	bool m_needReRender;
-	bool m_fntRenderBusy;
-	async::task<bool> m_fntRenderTask;
+	GLFWwindow* m_window = nullptr;
 
 	GenerateConfig m_config;
+	// 打开的配置文件，空表示没有
+	std::filesystem::path m_configPath;
+	// 有未保存的修改
+	bool m_dirty = false;
+
+	// 界面字体
+	bool m_chinese = false;
+	std::filesystem::path m_uiFontPath;
+	int m_uiFontNo = 0;
+	float m_uiFontSize = 16.0f;
+	float m_uiFontRasterScale = 1.0f;
+	std::set<unsigned int> m_extraGlyphs;
+	bool m_fontRebuildPending = false;
+
+	// 生成：编辑模式只生成当前显示的页
 	std::unique_ptr<FntGen> m_gen;
+	int m_showPage = 0;
+	int m_renderingPage = 0;
+	bool m_needReRender = true;
+	bool m_fntRenderBusy = false;
+	async::task<bool> m_fntRenderTask;
+	double m_lastChangeTime = 0.0;
+	double m_renderStartTime = 0.0;
+	double m_lastRenderStartTime = -1.0;
+	double m_lastRenderSeconds = 0.0;
 
-	// 窗口实际宽高(实际分辨率)
-	glm::vec2 m_screenSize;
-	// 逻辑宽高(设计分辨率)
-	glm::vec2 m_winSize;
-
-	std::unique_ptr<Shader> m_img_shader;
+	// 最近一次生成的结果（主线程拷贝，后台线程生成时也可以安全读取）
+	struct PreviewGlyph
+	{
+		uint32_t id = 0;
+		int x = 0, y = 0, width = 0, height = 0;
+		int xoffset = 0, yoffset = 0, xadvance = 0, page = 0;
+	};
+	struct RenderResult
+	{
+		// 图集里有字
+		bool valid = false;
+		int page = 0;
+		int width = 0;
+		int height = 0;
+		int lineHeight = 0;
+		int base = 0;
+		std::unordered_map<uint32_t, PreviewGlyph> glyphs;
+		std::vector<std::string> failedFonts;
+	};
+	RenderResult m_result;
 	std::unique_ptr<Texture> m_texture;
-	GLuint m_VBO;
-	GLuint m_VAO;
-};
 
+	// 图集视图
+	float m_atlasZoom = 1.0f;
+	// 图集左上角相对视图中心的偏移（屏幕坐标）
+	ImVec2 m_atlasPan = ImVec2(0.0f, 0.0f);
+	bool m_atlasNeedFit = true;
+	bool m_atlasPanning = false;
+	float m_settingsRight = 0.0f;
+
+	// 排版预览
+	std::string m_previewText;
+	int m_previewSpacingX = 0;
+	float m_previewScale = 1.0f;
+	bool m_previewShowBaseline = true;
+	bool m_previewShowLineHeight = true;
+	bool m_previewShowBoxes = false;
+	float m_previewBgColor[3] = { 0.2f, 0.2f, 0.2f };
+	int m_previewSelected = -1;
+	uint32_t m_previewSelectedId = 0;
+
+	// 导出
+	struct ExportResult
+	{
+		bool ok = false;
+		size_t pages = 0;
+		double seconds = 0.0;
+	};
+	std::unique_ptr<FntGen> m_exportGen;
+	bool m_exporting = false;
+	async::task<ExportResult> m_exportTask;
+	std::filesystem::path m_exportPath;
+	void finishExport(const ExportResult& result);
+
+	// 状态栏消息
+	std::string m_message;
+	bool m_messageError = false;
+	void setMessage(const std::string& message, bool error);
+
+	// 另存为
+	bool m_openSaveAs = false;
+	std::string m_saveAsPath;
+
+	// 预设
+	std::vector<editor_io::PresetEntry> m_presets;
+	int m_currentPreset = -1;
+	std::optional<TextStyle> m_styleBeforePreset;
+	std::string m_newPresetName;
+	bool m_presetOverwritePending = false;
+
+	// 添加字体的输入框
+	std::string m_newFontPath;
+};

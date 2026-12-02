@@ -1,0 +1,63 @@
+{
+    "text_style": {
+        "font_size": 40,
+        "color": "#ffffffff",
+        "effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {
+                    "x": 0.5,
+                    "y": 0
+                },
+                "end": {
+                    "x": 0.5,
+                    "y": 1
+                },
+                "colors": [
+                    "#E30AFFFF",
+                    "#DBFFE6FF",
+                    "#0000FFFF"
+                ],
+                "pos": [
+                    0,
+                    0.8,
+                    1
+                ]
+            }
+        },
+        "background_color": "",
+        "is_bold": false,
+        "is_italic": false,
+        "outline_thickness": 3,
+        "outline_color": "#0c0c0cff",
+        "outline_effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {
+                    "x": 0,
+                    "y": 0
+                },
+                "end": {
+                    "x": 1,
+                    "y": 1
+                },
+                "colors": [
+                    "#00FFFFFF",
+                    "#FF00FFFF",
+                    "#FFFF00FF",
+                    "#0000FFFF",
+                    "#00FF00FF",
+                    "#FF0000FF"
+                ],
+                "pos": [
+                    0,
+                    0.1,
+                    0.2,
+                    0.5,
+                    0.6,
+                    1
+                ]
+            }
+        }
+    }
+}

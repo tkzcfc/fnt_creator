@@ -166,11 +166,9 @@ struct GenerateConfig
     GenerateConfig()
     {
         use_gpu = true;
-        spacing_horiz = 1;
-        spacing_vert = 1;
         spacing_glyph_x = 1;
         spacing_glyph_y = 1;
-        line_height_padding_adcance = 0;
+        line_spacing = 0;
         glyph_padding_xadvance = 0;
         glyph_padding_yadvance = 0;
         glyph_padding_up = 0;
@@ -182,7 +180,6 @@ struct GenerateConfig
         padding_left = 0;
         padding_right = 0;
         is_NPOT = true;
-        is_fully_wrapped_mode = true;
         max_width = 4096;
 
         is_draw_debug = false;
@@ -199,31 +196,25 @@ struct GenerateConfig
     bool use_gpu;
     // 输出文件
     std::string output_file;
-    // 字距
-    int spacing_horiz;
-    // 行距
-    int spacing_vert;
+    // 字距请用 Cocos Label 的 spacingX（Cocos 不读 fnt info 里的 spacing）
 
-    // 生成图片时单个文字与单个文字之间X轴的间距
+    // 图集中相邻两个字的格子之间的横向间隔（像素）
     int spacing_glyph_x;
-    // 生成图片时单个文字与单个文字之间Y轴的间距
+    // 图集中相邻两行格子之间的纵向间隔（像素）
     int spacing_glyph_y;
 
-    // 行高调整
-    int line_height_padding_adcance;
+    // 行距：加到 lineHeight 上的像素数，可为负（旧名 line_height_padding_adcance，读取时自动转换）
+    int line_spacing;
 
-    // 单个文字 xadvance 增加距离
+    // 每个字的 xadvance 额外增加的像素数（固定字距，也可以用 Label.spacingX）
     int glyph_padding_xadvance;
-    // 单个文字 yadvance 增加距离
+    // 每个字整体下移的像素数（加到 yoffset 上），可为负
     int glyph_padding_yadvance;
 
-    // 单个文字距离顶部间距
+    // 每个字格子四周的额外留白（像素）。描边、阴影的范围已经自动计算，不需要再用它防止截断
     int glyph_padding_up;
-    // 单个文字距离底部间距
     int glyph_padding_down;
-    // 单个文字距离左边间距
     int glyph_padding_left;
-    // 单个文字距离右边间距
     int glyph_padding_right;
 
     // 生成的图片距离顶部间距
@@ -234,10 +225,8 @@ struct GenerateConfig
     int padding_left;
     // 生成的图片距离右边间距
     int padding_right;
-    // 生成图片的宽高是否是2的n次方
+    // 为 true 时图集宽高取 2 的 n 次方（名字与含义相反，为兼容旧配置保留）
     bool is_NPOT;
-    // 是否完全包裹字体
-    bool is_fully_wrapped_mode;
     // 输出图片最大宽度
     int max_width;
 
@@ -263,11 +252,9 @@ struct GenerateConfig
 AJSON(GenerateConfig,
     use_gpu,
     output_file,
-    spacing_horiz,
-    spacing_vert,
     spacing_glyph_x,
     spacing_glyph_y,
-    line_height_padding_adcance,
+    line_spacing,
     glyph_padding_xadvance,
     glyph_padding_yadvance,
     glyph_padding_up,
@@ -279,7 +266,6 @@ AJSON(GenerateConfig,
     padding_down,
     padding_left,
     is_NPOT,
-    is_fully_wrapped_mode,
     max_width,
     is_draw_debug,
     text_style,
@@ -288,34 +274,46 @@ AJSON(GenerateConfig,
 
 struct GlyphInfo
 {
-    char32_t codepoint;
+    char32_t codepoint = 0;
     SkFont font;
 
-    int x;
-    int y;
-    // 字符实际占用宽度
-    int width;
-    // 字符实际占用高度
-    int height;
-    // 绘制字符时的偏移量
-    int xoffset;
-    int yoffset;
-    // 光标在绘制完该字符后需要移动的距离。
-    int xadvance;
+    // 以下坐标都以「基线上的笔起点」为原点，x 向右、y 向下（基线以上 y < 0）
+
+    // 字形度量包围盒（SkFont::measureText），取不到字形轮廓时（如彩色 emoji）代替 glyphBounds
+    SkRect metricsBounds = SkRect::MakeEmpty();
+    // 字体步进（未取整）
+    SkScalar advance = 0;
+
+    // 各图层的包围盒，由 computeGlyphLayerBounds 计算；空白字符（如空格）全部为空
+    // 字形：字形轮廓（SkFont::getPath）的包围盒 ∪ 实际绘制的字形 mask 的包围盒，也是文字渐变的参考矩形
+    SkRect glyphBounds = SkRect::MakeEmpty();
+    // 描边：按描边画笔（宽度、连接方式）生成的描边路径的包围盒 ∪ 实际绘制的描边 mask 的包围盒，
+    // 也是描边渐变的参考矩形；没有描边时为空
+    SkRect outlineBounds = SkRect::MakeEmpty();
+    // 字形 ∪ 描边 ∪ 所有文字阴影和描边阴影
+    SkRect effectBounds = SkRect::MakeEmpty();
+
+    // effectBounds 外扩抗锯齿余量后取整（left/top 向下取整，right/bottom 向上取整），保证最外一圈像素是透明的
+    SkIRect contentBox = SkIRect::MakeEmpty();
+    // 最终包围盒：contentBox 再加上 glyph_padding_* 和固定宽度对齐的左右补齐，对应图集中的一格
+    SkIRect box = SkIRect::MakeEmpty();
+
+    // 以下为写入 fnt 的数据
+    // 在图集中的位置
+    int x = 0;
+    int y = 0;
+    // 在图集中占用的宽高（box 的宽高）
+    int width = 0;
+    int height = 0;
+    // 绘制位置 = 光标 + xoffset；yoffset 从行顶算起
+    int xoffset = 0;
+    int yoffset = 0;
+    // 光标在绘制完该字符后需要移动的距离
+    int xadvance = 0;
     // 字符所在的纹理页面编号（用于多页面支持）
-    int page;
+    int page = 0;
     // 指定颜色通道（比如 RGBA 格式中的 15 代表所有通道）
-    int chnl;
-
-
-    // 单个文字距离顶部间距(>=0)
-    int padding_up;
-    // 单个文字距离底部间距(>=0)
-    int padding_down;
-    // 单个文字距离左边间距(>=0)
-    int padding_left;
-    // 单个文字距离右边间距(>=0)
-    int padding_right;
+    int chnl = 15;
 };
 
 struct FntPage
@@ -326,6 +324,8 @@ struct FntPage
     int height;
     std::vector<GlyphInfo> glyphs;
     std::string fileName;
+    // 对应 GenerateConfig::pages 中的下标（没有字的页不会生成，所以不一定等于本页在 FntInfo::pages 中的下标）
+    int configIndex = 0;
 };
 
 struct FntInfo
@@ -341,8 +341,6 @@ struct FntInfo
     int paddingRight;
     int paddingDown;
     int paddingLeft;
-    int spacingHoriz;
-    int spacingVert;
     int outlineThickness;
 
     int commonLineHeight;

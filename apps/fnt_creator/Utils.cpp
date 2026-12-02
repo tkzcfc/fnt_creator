@@ -6,6 +6,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include "include/core/SkPath.h"
+#include "include/core/SkPathUtils.h"
+#include "include/core/SkStrokeRec.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
 #include "tinyutf8.h"
@@ -59,53 +62,64 @@ std::string getBasename(const std::string& path)
     return (pos != std::string::npos) ? path.substr(pos + 1) : path;
 }
 
-int getMinWidth(const FntPage& page, const GenerateConfig& config)
+void normalizeTextStyle(TextStyle& style)
 {
-    // 字符增加的宽高
-    int glyhMargin = config.text_style.outline_thickness;
-    int width = 0;
-    for (auto&& glyphInfo : page.glyphs)
-    {
-        int glyphRealWidth = glyphInfo.width + glyphInfo.padding_left + glyphInfo.padding_right;
-        if (glyphRealWidth > width)
-            width = glyphRealWidth;
-    }
-    return width + config.padding_left + config.padding_right + config.glyph_padding_left + config.glyph_padding_right + glyhMargin * 2;
+    // 描边宽度
+    style.outline_thickness = std::max(style.outline_thickness, 0);
+    if (style.background_color.empty())
+        style.background_color = "#FFFFFF00";
+
+    if (style.outline_thickness_render_scale < 0.001f)
+        style.outline_thickness_render_scale = 2.0f;
 }
 
-int calculateHeight(const FntPage& page, const GenerateConfig& config, int maxWidth)
+void normalizeConfig(GenerateConfig& config)
 {
-    // 字符增加的宽高
-    int glyhMargin = config.text_style.outline_thickness;
+    if (config.max_width <= 0)
+        config.max_width = 2048;
+
+    config.spacing_glyph_x = std::max(config.spacing_glyph_x, 0);
+    config.spacing_glyph_y = std::max(config.spacing_glyph_y, 0);
+
+    config.padding_left = std::max(config.padding_left, 0);
+    config.padding_right = std::max(config.padding_right, 0);
+    config.padding_up = std::max(config.padding_up, 0);
+    config.padding_down = std::max(config.padding_down, 0);
+
+    normalizeTextStyle(config.text_style);
+}
+
+int getMinWidth(const FntPage& page, const GenerateConfig& config)
+{
+    int width = 0;
+    for (auto&& glyphInfo : page.glyphs)
+        width = std::max(width, glyphInfo.width);
+    return width + config.padding_left + config.padding_right;
+}
+
+int layoutGlyphs(FntPage& page, const GenerateConfig& config, int atlasWidth)
+{
     int x = config.padding_left;
     int y = config.padding_up;
-    int maxHeight = 0;
+    int rowHeight = 0;
 
     for (auto&& glyphInfo : page.glyphs)
     {
-        // 字符宽高（字符宽高+描边大小）
-        int glyphWidth = glyphInfo.width + glyhMargin * 2;
-        int glyphHeight = glyphInfo.height + glyhMargin * 2;
-
-        // 字符实际宽高（包括字符预留距离）
-        int glyphRealWidth = glyphWidth + glyphInfo.padding_left + glyphInfo.padding_right + config.glyph_padding_left + config.glyph_padding_right;
-        int glyphRealHeight = glyphHeight + glyphInfo.padding_up + glyphInfo.padding_down + config.glyph_padding_up + config.glyph_padding_down;
-
-        auto maxHeightBack = maxHeight;
-        maxHeight = std::max(maxHeight, glyphRealHeight);
-
-        if (x + glyphRealWidth + config.padding_right >= maxWidth)
+        // 放不下时换行（行首的字即使超宽也不换行，避免产生空行）
+        if (x > config.padding_left && x + glyphInfo.width + config.padding_right >= atlasWidth)
         {
-            y += maxHeightBack;
-            y += config.spacing_glyph_y;
+            y += rowHeight + config.spacing_glyph_y;
             x = config.padding_left;
-            maxHeight = glyphRealHeight;
+            rowHeight = 0;
         }
-        x += glyphRealWidth;
-        x += config.spacing_glyph_x;
+        glyphInfo.x = x;
+        glyphInfo.y = y;
+
+        rowHeight = std::max(rowHeight, glyphInfo.height);
+        x += glyphInfo.width + config.spacing_glyph_x;
     }
 
-    y += maxHeight;
+    y += rowHeight;
 
     if (config.is_NPOT)
     {
@@ -154,27 +168,111 @@ std::vector<char32_t> collectCodepoints(const PageConfig& config)
     return codepoints;
 }
 
-// 获取字符的度量信息
-GlyphInfo getGlyphInfo(SkFont font, char32_t codepoint)
+// 获取字符的原始度量信息（度量包围盒和步进），图层包围盒由 computeGlyphLayerBounds 计算，其余字段在 FntGen::initPageData 中计算
+GlyphInfo getGlyphInfo(const SkFont& font, char32_t codepoint)
 {
-    SkRect bounds;
-    auto width = font.measureText(&codepoint, sizeof(codepoint), SkTextEncoding::kUTF32, &bounds);
-
     GlyphInfo glyphInfo;
-    memset(&glyphInfo, 0, sizeof(glyphInfo));
     glyphInfo.codepoint = codepoint;
     glyphInfo.font = font;
-    glyphInfo.x = 0;
-    glyphInfo.y = 0;
-    glyphInfo.width = (int)std::ceil(bounds.width());
-    glyphInfo.height = (int)std::ceil(bounds.height());
-    glyphInfo.xoffset = (int)std::ceil(bounds.left());   // 左侧偏移量
-    glyphInfo.yoffset = (int)std::ceil(bounds.bottom()); // 基线到字符顶部的偏移
-    glyphInfo.xadvance = (int)std::ceil(width);
-    glyphInfo.page = 0;
-    glyphInfo.chnl = 15;   // 使用所有通道
-
+    glyphInfo.advance = font.measureText(&codepoint, sizeof(codepoint), SkTextEncoding::kUTF32, &glyphInfo.metricsBounds);
     return glyphInfo;
+}
+
+GlyphPaints createGlyphPaints(const TextStyle& style)
+{
+    GlyphPaints paints;
+
+    paints.hasOutline = style.outline_thickness > 0;
+    paints.outline = createPaint(style.outline_color, style.outline_blend_mode);
+    paints.outline.setStyle(SkPaint::kStroke_Style);
+    paints.outline.setStrokeWidth(style.outline_thickness <= 0 ? 1 : style.outline_thickness * style.outline_thickness_render_scale);
+
+    // 描边阴影使用描边的几何形状（样式、宽度、连接方式、斜接限制），颜色和滤镜来自阴影配置
+    paints.outlineShadows = createShadowPaints(style.outline_shadows);
+    for (auto& paint : paints.outlineShadows)
+    {
+        paint.setStyle(paints.outline.getStyle());
+        paint.setStrokeWidth(paints.outline.getStrokeWidth());
+        paint.setStrokeJoin(paints.outline.getStrokeJoin());
+        paint.setStrokeMiter(paints.outline.getStrokeMiter());
+        paint.setStrokeCap(paints.outline.getStrokeCap());
+    }
+
+    paints.text = createPaint(style.color, style.blend_mode);
+    paints.textShadows = createShadowPaints(style.shadows);
+    return paints;
+}
+
+// 阴影画笔绘制 src 区域后实际影响的范围（image filter 的模糊和偏移）
+static SkRect shadowBounds(const SkPaint& paint, const SkRect& src)
+{
+    const SkImageFilter* filter = paint.getImageFilter();
+    if (!filter)
+        return src;
+    if (!filter->canComputeFastBounds())
+    {
+        std::cerr << "warning: shadow filter bounds can not be computed, the shadow may be clipped" << std::endl;
+        return src;
+    }
+    return filter->computeFastBounds(src);
+}
+
+void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints)
+{
+    glyphInfo.glyphBounds = SkRect::MakeEmpty();
+    glyphInfo.outlineBounds = SkRect::MakeEmpty();
+    glyphInfo.effectBounds = SkRect::MakeEmpty();
+    glyphInfo.contentBox = SkIRect::MakeEmpty();
+
+    // 空白字符（如空格）不绘制任何内容。阴影的 computeFastBounds 会把空矩形外扩成非空，所以必须提前返回
+    if (glyphInfo.metricsBounds.isEmpty())
+        return;
+
+    // 每个图层的范围取两者的并集：
+    //   1. 由字形轮廓（SkFont::getPath）算出的范围
+    //   2. skia 实际光栅化出的字形 mask 的范围（SkFont::getBounds，传入画笔时包含描边）。
+    //      drawSimpleText 绘制的是经过 hinting 的 mask，形状会和未 hinting 的轮廓差 1~2px
+    // 字形
+    SkPath glyphPath;
+    const SkGlyphID glyphID = glyphInfo.font.unicharToGlyph((SkUnichar)glyphInfo.codepoint);
+    const bool hasPath = glyphInfo.font.getPath(glyphID, &glyphPath) && !glyphPath.isEmpty();
+    glyphInfo.glyphBounds = glyphInfo.metricsBounds;
+    if (hasPath)
+        glyphInfo.glyphBounds.join(glyphPath.getBounds());
+
+    SkRect effect = glyphInfo.glyphBounds;
+
+    // 描边：按描边画笔生成描边后的路径（尖角连接在锐角处会伸出超过宽度的一半）
+    if (paints.hasOutline)
+    {
+        SkPath strokePath;
+        if (hasPath && skpathutils::FillPathWithPaint(glyphPath, paints.outline, &strokePath))
+        {
+            glyphInfo.outlineBounds = strokePath.getBounds();
+        }
+        else
+        {
+            // 没有字形轮廓（如位图字形）时按描边可能伸出的最大距离外扩
+            const SkScalar radius = SkStrokeRec::GetInflationRadius(paints.outline, paints.outline.getStyle());
+            glyphInfo.outlineBounds = glyphInfo.glyphBounds.makeOutset(radius, radius);
+        }
+        SkRect rasterBounds;
+        glyphInfo.font.getBounds(&glyphID, 1, &rasterBounds, &paints.outline);
+        glyphInfo.outlineBounds.join(rasterBounds);
+        effect.join(glyphInfo.outlineBounds);
+
+        for (auto& paint : paints.outlineShadows)
+            effect.join(shadowBounds(paint, glyphInfo.outlineBounds));
+    }
+
+    for (auto& paint : paints.textShadows)
+        effect.join(shadowBounds(paint, glyphInfo.glyphBounds));
+
+    glyphInfo.effectBounds = effect;
+
+    // 抗锯齿会让边缘所在的像素带上部分透明度，外扩 1px 后再取整，保证格子最外一圈完全透明
+    constexpr SkScalar kAntiAliasMargin = 1;
+    glyphInfo.contentBox = effect.makeOutset(kAntiAliasMargin, kAntiAliasMargin).roundOut();
 }
 
 SkFontStyle getFontStyle(bool isBold, bool isItalic)
@@ -318,11 +416,16 @@ SkPaint createPaint(const std::string& color, const std::string& blend_mode)
     return paint;
 }
 
-void setPaintShader(SkPaint& paint, const TextEffect& effect, SkScalar x, SkScalar y, SkScalar w, SkScalar h)
+// rect 为渐变的参考矩形（该图层在画布上的实际范围），begin/end 是相对 rect 的比例坐标
+void setPaintShader(SkPaint& paint, const TextEffect& effect, const SkRect& rect)
 {
     if (effect.effect_type == "linear_gradient")
     {
         auto& params = effect.linear_gradient;
+        const SkScalar x = rect.left();
+        const SkScalar y = rect.top();
+        const SkScalar w = rect.width();
+        const SkScalar h = rect.height();
 
         SkPoint pts[2]{ SkPoint::Make(x + w * params.begin.x, y + h * params.begin.y), SkPoint::Make(x + w * params.end.x, y + h * params.end.y) };
 

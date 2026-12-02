@@ -1,23 +1,19 @@
 {
     "output_file": "out.fnt",
 
-    "spacing_horiz": 0,
-    "spacing_vert": 0,
-
     "spacing_glyph_x": 1,
     "spacing_glyph_y": 1,
 
-    "glyph_padding_left": 30,
-    "glyph_padding_right": 30,
-    "glyph_padding_up": 30,
-    "glyph_padding_down": 30,
+    "glyph_padding_left": 0,
+    "glyph_padding_right": 0,
+    "glyph_padding_up": 0,
+    "glyph_padding_down": 0,
 
     "padding_left": 0,
     "padding_right": 0,
     "padding_up": 0,
     "padding_down": 0,
     "is_NPOT": false,
-    "is_fully_wrapped_mode": true,
     "max_width": 2048,
 
     "is_draw_debug": false,
@@ -58,7 +54,6 @@
 
     "pages": [
         {
-            
             "text": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_= ",
             "fonts": [
 				"./FingerpopGap.ttf"
@@ -66,5 +61,3 @@
         }
     ]
 }
-
-

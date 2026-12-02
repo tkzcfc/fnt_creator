@@ -3,8 +3,10 @@
 #include <iostream>
 #include <cstdlib>
 #include <cstring>
+#include <climits>
 #include "FntGen.h"
 #include "Editor.h"
+#include "Utils.h"
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -14,24 +16,20 @@ const char* templateConfigStr = R"(
     "use_gpu": true,
     "output_file": "out.fnt",
 
-    "spacing_horiz": 0,
-    "spacing_vert": 0,
-
     "spacing_glyph_x": 1,
     "spacing_glyph_y": 1,
 
     "glyph_padding_xadvance": 10,
-    "glyph_padding_left": 20,
-    "glyph_padding_right": 20,
-    "glyph_padding_up": 20,
-    "glyph_padding_down": 20,
+    "glyph_padding_left": 0,
+    "glyph_padding_right": 0,
+    "glyph_padding_up": 0,
+    "glyph_padding_down": 0,
 
     "padding_left": 0,
     "padding_right": 0,
     "padding_up": 0,
     "padding_down": 0,
     "is_NPOT": false,
-    "is_fully_wrapped_mode": true,
     "max_width": 2048,
 
     "is_draw_debug": false,
@@ -79,15 +77,50 @@ const char* templateConfigStr = R"(
 }
 )";
 
+// 改过名的字段，只用于读取旧配置：读到旧名字时转换到新字段。
+// ajson 会跳过未声明的字段，所以已删除的字段出现在旧配置里不影响读取
+struct RenamedConfigFields
+{
+    static constexpr int kUnset = INT_MIN;
+    int line_spacing = kUnset;
+    int line_height_padding_adcance = kUnset;
+};
+AJSON(RenamedConfigFields, line_spacing, line_height_padding_adcance);
+
+static void applyRenamedFields(const RenamedConfigFields& renamed, GenerateConfig& config)
+{
+    if (renamed.line_height_padding_adcance == RenamedConfigFields::kUnset)
+        return;
+
+    if (renamed.line_spacing == RenamedConfigFields::kUnset)
+    {
+        config.line_spacing = renamed.line_height_padding_adcance;
+        std::cerr << "warning: \"line_height_padding_adcance\" has been renamed to \"line_spacing\", please update the config" << std::endl;
+    }
+    else
+    {
+        std::cerr << "warning: both \"line_spacing\" and the old name \"line_height_padding_adcance\" are set, the old one is ignored" << std::endl;
+    }
+}
+
 GenerateConfig readConfig(const std::string& filename)
 {
     GenerateConfig config;
     try
     {
-        if (filename.empty())
-            ajson::load_from_buff(config, templateConfigStr);
-        else
-            ajson::load_from_file(config, filename.c_str());
+        auto load = [&](auto& value)
+        {
+            if (filename.empty())
+                ajson::load_from_buff(value, templateConfigStr);
+            else
+                ajson::load_from_file(value, filename.c_str());
+        };
+
+        load(config);
+
+        RenamedConfigFields renamed;
+        load(renamed);
+        applyRenamedFields(renamed, config);
 
 
         //std::ifstream cfgFile;
@@ -110,24 +143,7 @@ GenerateConfig readConfig(const std::string& filename)
         std::exit(-1);
     }
 
-    if (config.max_width <= 0)
-        config.max_width = 2048;
-
-    config.spacing_glyph_x = std::max(config.spacing_glyph_x, 0);
-    config.spacing_glyph_y = std::max(config.spacing_glyph_y, 0);
-
-    config.padding_left = std::max(config.padding_left, 0);
-    config.padding_right = std::max(config.padding_right, 0);
-    config.padding_up = std::max(config.padding_up, 0);
-    config.padding_down = std::max(config.padding_down, 0);
-
-    // 描边宽度
-    config.text_style.outline_thickness = std::max(config.text_style.outline_thickness, 0);
-    if (config.text_style.background_color.empty())
-        config.text_style.background_color = "#FFFFFF00";
-
-    if (config.text_style.outline_thickness_render_scale < 0.001f)
-        config.text_style.outline_thickness_render_scale = 2.0f;
+    normalizeConfig(config);
 
     return config;
 }
@@ -151,7 +167,7 @@ int main(int argc, char* const argv[])
     if (showGUI)
     {
         Editor editor;
-        return editor.run(config);
+        return editor.run(config, configFileName);
     }
     else
     {

@@ -8,6 +8,102 @@
 
 ```
 
+## 编辑模式
+
+- 「保存」写回打开的配置文件（会重新排版成标准 JSON，不认识的字段会被去掉），「另存为」可以填写新路径。
+- 「导出 fnt」生成所有页的 fnt 和 png。编辑器里 `output_file` 是相对路径时，相对于配置文件所在目录。
+- 效果预设：程序目录和配置文件目录下 `presets/` 里的 json。应用预设只替换 `text_style`，不改页面、字体和输出设置。「把当前效果保存为预设」保存到配置文件目录的 `presets/`。
+- 可以把 ttf / otf / ttc 文件拖进窗口，加到当前页的字体列表。
+- 界面字体按平台查找系统中文字体（Windows：msyh / simhei，macOS：PingFang / STHeiti，Linux：Noto Sans CJK / 文泉驿微米黑），也可以用环境变量 `FNT_CREATOR_UI_FONT` 指定字体文件。找不到中文字体时界面显示英文。
+
+## 配置说明
+
+配置文件是 JSON，示例见 [example/](example/)。没有写的字段使用默认值，不认识的字段会被忽略。长度单位都是像素（按 `font_size` 字号绘制时的像素）。
+
+### 在 Cocos 中使用
+
+- Cocos 只支持单 page 的 fnt。多语言的字要放在同一个 page 里，在这个 page 的 `fonts` 里按顺序列出各语言的字体。生成多个 page 时会打印警告。
+- 字距用 Label 的 `spacingX`。fnt `info` 行里的 `spacing` 固定写 `0,0`，Cocos 不读它。
+- 行距用 `line_spacing`，或者在 Label 上设置 `lineHeight`（会覆盖 fnt 里的 lineHeight）。
+- 描边、阴影、发光的范围会自动计算，图集里每个字的格子都能完整放下，不需要再用 `glyph_padding_*` 防止截断。这些效果不改变字的位置和步进，在屏幕上的位置和不加效果时一致。
+
+### 顶层字段
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `output_file` | 无（必填） | 输出的 fnt 路径，同名生成 png，例如 `out.fnt` 生成 `out.fnt` 和 `out.png`。相对路径相对于当前工作目录 |
+| `use_gpu` | `true` | 有 OpenGL 时用 GPU 渲染，否则用 CPU 渲染 |
+| `line_spacing` | `0` | 加到 lineHeight 上的像素数，可为负。lineHeight = 本次用到的所有字体中最大的 ascent + 最大的 descent（向上取整）+ `line_spacing` |
+| `glyph_padding_xadvance` | `0` | 每个字的 xadvance 额外增加的像素数（相当于固定字距，也可以用 Label.spacingX） |
+| `glyph_padding_yadvance` | `0` | 每个字整体下移的像素数（加到 yoffset 上），可为负 |
+| `glyph_padding_up` / `down` / `left` / `right` | `0` | 每个字的格子四周的额外留白。只扩大图集里的格子，同时从 xoffset/yoffset 中扣除，字在屏幕上的位置不变 |
+| `spacing_glyph_x` / `spacing_glyph_y` | `1` / `1` | 图集里相邻格子之间的横向 / 纵向间隔，不能小于 0 |
+| `padding_up` / `down` / `left` / `right` | `0` | 图集四周的留白，不能小于 0 |
+| `is_NPOT` | `true` | 为 `true` 时图集宽高取 2 的 n 次方（名字与含义相反，为兼容旧配置保留） |
+| `max_width` | `4096` | 图集最大宽度。小于等于 0 时按 2048 处理 |
+| `is_draw_debug` | `false` | 在图集上画出每个字的格子和各图层范围，用于调试（其余调试选项只能在编辑模式里修改） |
+| `text_style` | | 文字样式，见下文 |
+| `pages` | | 页面列表，见下文 |
+
+### text_style
+
+绘制顺序：描边阴影 → 描边 → 文字阴影 → 文字。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `font_size` | `30` | 字号（像素）。在 Cocos 里 Label 字号等于它时为 1:1 |
+| `color` | `"#000000ff"` | 文字颜色，`#RRGGBBAA` |
+| `blend_mode` | `""` | 文字混合模式，取值见下文，空表示默认（SrcOver） |
+| `effect` | 无 | 文字特效（渐变），见下文 |
+| `shadows` | `[]` | 文字阴影列表，见下文 |
+| `background_color` | `""` | 图集背景色，空表示透明 |
+| `is_bold` / `is_italic` | `false` | 按字体名加载字体和选择系统回退字体时使用粗体 / 斜体。用字体文件时不会额外加粗或倾斜 |
+| `outline_thickness` | `0` | 描边宽度，0 表示不描边 |
+| `outline_thickness_render_scale` | `2` | 实际画笔宽度 = `outline_thickness` × 该值。画笔沿轮廓居中，向外伸出画笔宽度的一半，所以默认值 2 时描边向外伸出 `outline_thickness` 像素 |
+| `outline_color` | `"#ffffffff"` | 描边颜色 |
+| `outline_blend_mode` | `""` | 描边混合模式 |
+| `outline_effect` | 无 | 描边特效（渐变） |
+| `outline_shadows` | `[]` | 描边阴影列表，阴影从描边外缘发出 |
+
+阴影（`shadows` / `outline_shadows` 的每一项）：
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `offsetx` / `offsety` | `0` | 阴影偏移，向右 / 向下为正 |
+| `blur_radius` | `0` | 模糊程度（skia 模糊的 sigma，像素），0 为不模糊。多个偏移 0、颜色相同的阴影叠加可以做外发光 |
+| `color` | `"#ffffffff"` | 阴影颜色 |
+| `blend_mode` | `""` | 阴影混合模式 |
+
+特效（`effect` / `outline_effect`）：
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `effect_type` | `"none"` | `none` 或 `linear_gradient`（线性渐变） |
+| `linear_gradient.begin` / `end` | `{0.5, 1}` / `{0.5, 0}` | 渐变起点 / 终点，是相对每个字的文字（或描边）范围的比例坐标，`{0, 0}` 为左上角，`{1, 1}` 为右下角 |
+| `linear_gradient.colors` | `[]` | 渐变颜色，至少两个，不足时用黑色补齐 |
+| `linear_gradient.pos` | `[]` | 每个颜色的位置（0~1），少于两个时均匀分布 |
+
+混合模式可选：`Clear` `Src` `Dst` `SrcOver` `DstOver` `SrcIn` `DstIn` `SrcOut` `DstOut` `SrcATop` `DstATop` `Xor` `Plus` `Modulate` `Screen` `Overlay` `Darken` `Lighten` `ColorDodge` `ColorBurn` `HardLight` `SoftLight` `Difference` `Exclusion` `Multiply` `Hue` `Saturation` `Color` `Luminosity`。例如文字用 `Clear` 可以做镂空字。
+
+### pages
+
+每个 page 生成一张 png。Cocos 只支持单 page，一般只写一个。
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `text` | 常用英文字母、数字和符号 | 要生成的字（UTF-8），重复的字只生成一次 |
+| `chars` | `[]` | 用 Unicode 码点补充要生成的字，例如 `[8364]` |
+| `fonts` | `[]` | 字体文件路径或字体名，每个字按顺序使用第一个包含它的字体，都没有时使用系统字体 |
+| `fixed_width_alignment` | `false` | 等宽：本页所有字的格子按最宽的字居中补齐，xadvance 取最大值。适合数字 |
+
+多个 page 包含同一个字时只保留第一个。
+
+### 旧配置兼容
+
+- `line_height_padding_adcance` 已改名为 `line_spacing`。读到旧名字时按 `line_spacing` 处理并打印提示；两个都写时使用 `line_spacing`。
+- 已删除的字段 `spacing_horiz`、`spacing_vert`（字距请用 Label.spacingX）、`is_fully_wrapped_mode` 出现在配置里时会被忽略。
+- 旧示例里为防止截断设置的大 `glyph_padding_*` 已不需要，改为 0 后字在屏幕上的效果不变，图集更小。
+
 ## 编译
 
 支持 Windows / Linux / macOS（x64 与 arm64）。需要 CMake 3.24+ 和支持 C++20 的编译器（MSVC 2022 / GCC 11+ / Clang 14+）。

@@ -4,6 +4,7 @@
 #include <GLFW/glfw3.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 
@@ -12,56 +13,96 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include "Utils.h"
 
+namespace fs = std::filesystem;
+using namespace editor_io;
 
-static const char* vertexShaderCode = R"(
-#version 330 core
+namespace
+{
+    // 界面字体的字形范围，字体图集重建前必须一直有效
+    ImVector<ImWchar> s_glyphRanges;
 
-uniform mat4 u_MVPMatrix;
+    // 修改参数时，如果有控件正在被拖动或输入：
+    //   上次生成用时不超过 kFastRenderSeconds 时，最多每 kDragRenderInterval 秒生成一次；
+    //   否则等松开（或停止改动 kIdleRenderDelay 秒）后再生成
+    constexpr double kFastRenderSeconds = 0.15;
+    constexpr double kDragRenderInterval = 0.1;
+    constexpr double kIdleRenderDelay = 0.4;
 
-layout (location = 0) in vec4 a_position;
-layout (location = 1) in vec2 a_texCoord;
+    struct UiFontCandidate
+    {
+        fs::path path;
+        int fontNo;
+    };
 
-out vec2 v_texCoord;
+    std::vector<UiFontCandidate> uiFontCandidates()
+    {
+        std::vector<UiFontCandidate> list;
+        // 系统字体不在下面的路径时，可以用环境变量指定界面字体
+        if (const char* custom = std::getenv("FNT_CREATOR_UI_FONT"); custom && *custom)
+            list.push_back({ fs::path(custom), 0 });
+#if defined(_WIN32)
+        const char* windir = std::getenv("WINDIR");
+        fs::path fonts = fs::path(windir ? windir : "C:\\Windows") / "Fonts";
+        list.push_back({ fonts / "msyh.ttc", 0 });
+        list.push_back({ fonts / "msyh.ttf", 0 });
+        list.push_back({ fonts / "simhei.ttf", 0 });
+#elif defined(__APPLE__)
+        list.push_back({ "/System/Library/Fonts/PingFang.ttc", 0 });
+        list.push_back({ "/System/Library/Fonts/STHeiti Medium.ttc", 0 });
+        list.push_back({ "/System/Library/Fonts/STHeiti Light.ttc", 0 });
+#else
+        // Noto Sans CJK 的 ttc 里第 3 个字体 (index 2) 是简体中文 (SC)
+        for (const char* dir : { "/usr/share/fonts/opentype/noto", "/usr/share/fonts/noto-cjk", "/usr/share/fonts/google-noto-cjk",
+                                 "/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto" })
+        {
+            list.push_back({ fs::path(dir) / "NotoSansCJK-Regular.ttc", 2 });
+            list.push_back({ fs::path(dir) / "NotoSansCJKsc-Regular.otf", 0 });
+        }
+        for (const char* dir : { "/usr/share/fonts/truetype/wqy", "/usr/share/fonts/wqy-microhei", "/usr/share/fonts/wenquanyi/wqy-microhei" })
+            list.push_back({ fs::path(dir) / "wqy-microhei.ttc", 0 });
+#endif
+        return list;
+    }
 
-void main() {
-    v_texCoord = a_texCoord;
-    
-    gl_Position = u_MVPMatrix * a_position;
-    //gl_Position = a_position;
+    double nowSeconds()
+    {
+        using namespace std::chrono;
+        return duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    void dropCallback(GLFWwindow* window, int count, const char** paths)
+    {
+        if (auto* editor = static_cast<Editor*>(glfwGetWindowUserPointer(window)))
+            editor->onDropFiles(count, paths);
+    }
 }
-)";
-
-static const char* fragmentShaderCode = R"(
-#version 330 core
-out vec4 FragColor;
-
-in vec2 v_texCoord;
-
-uniform sampler2D u_tex0;
-
-void main() {
-    FragColor = texture(u_tex0, v_texCoord);
-}
-)";
 
 Editor::Editor()
 {
-    m_img_shader = nullptr;
-    m_texture = nullptr;
-    m_needReRender = true;
-    m_fntRenderBusy = false;
+    m_previewText = "Hello, World!\n0123456789";
 }
 
 Editor::~Editor()
 {
 }
 
-int Editor::run(const GenerateConfig& config)
+int Editor::run(const GenerateConfig& config, const std::string& configPath)
 {
     m_config = config;
+    if (!configPath.empty())
+    {
+        // 命令行参数是本地编码（Windows 上为 ANSI），直接构造 path
+        std::error_code ec;
+        m_configPath = fs::absolute(fs::path(configPath), ec);
+        if (ec)
+            m_configPath = fs::path(configPath);
+    }
 
     glfwInit();
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -72,9 +113,6 @@ int Editor::run(const GenerateConfig& config)
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-    const GLFWvidmode* videoMode = glfwGetVideoMode(monitor);
-    //GLFWwindow* window = glfwCreateWindow(videoMode->width * 0.6f, videoMode->height * 0.8f, "fnt_creator", NULL, NULL);
     GLFWwindow* window = glfwCreateWindow(1280, 720, "fnt_creator", NULL, NULL);
     if (window == NULL)
     {
@@ -82,97 +120,92 @@ int Editor::run(const GenerateConfig& config)
         glfwTerminate();
         return -1;
     }
+    m_window = window;
 
     glfwSetWindowSizeLimits(window, 200, 150, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable vsync
+    glfwSetWindowUserPointer(window, this);
+    glfwSetDropCallback(window, dropCallback);
 
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
         std::cerr << "Failed to initialize GLAD" << std::endl;
-        return -1;
-    }
-
-    if (!init())
-    {
-        std::cerr << "Failed to initialize" << std::endl;
         glfwTerminate();
         return -1;
     }
 
-    // 获取窗口内容的缩放系数
-    float xscale, yscale;
+    float xscale = 1.0f, yscale = 1.0f;
     glfwGetWindowContentScale(window, &xscale, &yscale);
-    xscale = std::min(xscale, 1.0f);
-    yscale = std::min(yscale, 1.0f);
+    const float contentScale = std::max(1.0f, std::max(xscale, yscale));
 
     // Dear ImGui
     const char* glsl_version = "#version 330";
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO(); (void)io;
     ImGui::StyleColorsDark();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
-    ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
+    setupFonts(contentScale);
+
+    m_texture = std::make_unique<Texture>();
+    m_gen = std::make_unique<FntGen>();
+    m_gen->setEditorMode(true);
+
+    for (auto& page : m_config.pages)
+        ensureGlyphs(page.text);
+    refreshPresets();
+
+    const ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
+    std::string windowTitle;
 
     while (!glfwWindowShouldClose(window))
     {
+        rebuildFontsIfNeeded();
+
+        std::string title = "fnt_creator";
+        if (!m_configPath.empty())
+            title += " - " + pathToUtf8(m_configPath);
+        if (m_dirty)
+            title += " *";
+        if (title != windowTitle)
+        {
+            windowTitle = title;
+            glfwSetWindowTitle(window, windowTitle.c_str());
+        }
 
         int display_w, display_h;
         glfwGetFramebufferSize(window, &display_w, &display_h);
-        m_screenSize.x = (float)display_w;
-        m_screenSize.y = (float)display_h;
-
-        // 设计分辨率
-        glm::vec2 designResolutionSize = m_screenSize;
-#if 0
-        // 模拟设计分辨率和实际屏幕不一样大小
-        designResolutionSize.x *= 2.0f;
-        designResolutionSize.y *= 2.0f;
-#else
-        designResolutionSize.x /= xscale;
-        designResolutionSize.y /= yscale;
-#endif
-
-        float scaleX = (float)m_screenSize.x / designResolutionSize.x;
-        float scaleY = (float)m_screenSize.y / designResolutionSize.y;
-        // SHOW_ALL
-        scaleX = scaleY = std::min(scaleX, scaleY);
-
-        float viewPortW = designResolutionSize.x * scaleX;
-        float viewPortH = designResolutionSize.y * scaleY;
-        float viewPortX = (m_screenSize.x - viewPortW) / 2.0f;
-        float viewPortY = (m_screenSize.y - viewPortH) / 2.0f;
-
-        glViewport(viewPortX, viewPortY, viewPortW, viewPortH);
-
-        m_winSize = designResolutionSize;
-
-        glClearColor(clear_color.x * clear_color.w, clear_color.y * clear_color.w, clear_color.z * clear_color.w, clear_color.w);
+        glViewport(0, 0, display_w, display_h);
+        glClearColor(clear_color.x, clear_color.y, clear_color.z, clear_color.w);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        openglDraw();
-
-        // Dear ImGui
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
         imguiDraw();
 
-        // Rendering
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
         fntRender();
+        pollExport();
 
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
+    // 后台线程可能还在使用 m_gen
+    if (m_fntRenderBusy && m_fntRenderTask.valid())
+        m_fntRenderTask.wait();
+    if (m_exporting && m_exportTask.valid())
+        m_exportTask.wait();
+
     m_gen = nullptr;
+    m_exportGen = nullptr;
+    m_texture = nullptr;
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -181,486 +214,577 @@ int Editor::run(const GenerateConfig& config)
     glfwTerminate();
     return 0;
 }
+// ---------------------------------------------------------------------------
+// 界面字体和语言
+// ---------------------------------------------------------------------------
 
-bool Editor::init()
+void Editor::setupFonts(float contentScale)
 {
-    do
+    ImGuiIO& io = ImGui::GetIO();
+
+#ifdef __APPLE__
+    // macOS 的窗口坐标是逻辑点，按实际像素光栅化字体再缩小显示，文字才清晰
+    m_uiFontRasterScale = contentScale;
+    m_uiFontSize = 16.0f * contentScale;
+    io.FontGlobalScale = 1.0f / contentScale;
+#else
+    // Windows / Linux 的窗口坐标就是像素，按系统缩放放大字体和控件
+    m_uiFontRasterScale = 1.0f;
+    m_uiFontSize = 16.0f * contentScale;
+    ImGui::GetStyle().ScaleAllSizes(contentScale);
+#endif
+
+    for (auto& candidate : uiFontCandidates())
     {
-        m_img_shader = std::make_unique<Shader>();
-        if (!m_img_shader->init(vertexShaderCode, fragmentShaderCode))
+        std::error_code ec;
+        if (!fs::is_regular_file(candidate.path, ec))
+            continue;
+
+        m_uiFontPath = candidate.path;
+        m_uiFontNo = candidate.fontNo;
+        if (buildUiFont(candidate.path))
+        {
+            m_chinese = true;
+            std::cout << "UI font: " << pathToUtf8(candidate.path) << std::endl;
+            return;
+        }
+    }
+
+    // 没有中文字体：使用 ImGui 默认字体，界面显示英文
+    m_uiFontPath.clear();
+    m_chinese = false;
+    io.Fonts->Clear();
+    ImFontConfig cfg;
+    cfg.SizePixels = 13.0f * m_uiFontSize / 16.0f;
+    io.Fonts->AddFontDefault(&cfg);
+    io.Fonts->Build();
+    std::cout << "No Chinese UI font found, using the default font (English UI)" << std::endl;
+}
+
+bool Editor::buildUiFont(const fs::path& path)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
+
+    // 常用简体中文 + 界面和用户内容里出现过、但不在常用范围内的字
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    for (unsigned int c : m_extraGlyphs)
+        builder.AddChar((ImWchar)c);
+    s_glyphRanges.clear();
+    builder.BuildRanges(&s_glyphRanges);
+
+    ImFontConfig cfg;
+    cfg.FontNo = m_uiFontNo;
+    // 中文字形多，不做横向超采样，图集小一些
+    cfg.OversampleH = 1;
+    cfg.OversampleV = 1;
+    cfg.PixelSnapH = true;
+    ImFont* font = io.Fonts->AddFontFromFileTTF(pathToUtf8(path).c_str(), m_uiFontSize, &cfg, s_glyphRanges.Data);
+    if (font == nullptr || !io.Fonts->Build())
+    {
+        std::cerr << "failed to load UI font: " << pathToUtf8(path) << std::endl;
+        io.Fonts->Clear();
+        return false;
+    }
+    return true;
+}
+
+void Editor::rebuildFontsIfNeeded()
+{
+    if (!m_fontRebuildPending)
+        return;
+    m_fontRebuildPending = false;
+
+    if (!m_chinese || !buildUiFont(m_uiFontPath))
+        return;
+
+    ImGui_ImplOpenGL3_DestroyFontsTexture();
+    ImGui_ImplOpenGL3_CreateFontsTexture();
+}
+
+void Editor::ensureGlyphs(const char* text)
+{
+    if (!m_chinese || text == nullptr)
+        return;
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.Fonts->Fonts.empty())
+        return;
+    ImFont* font = io.Fonts->Fonts[0];
+
+    const char* p = text;
+    while (*p)
+    {
+        unsigned int c = 0;
+        const int n = ImTextCharFromUtf8(&c, p, nullptr);
+        if (n <= 0)
             break;
+        p += n;
+        // ImWchar 是 16 位，只能显示 BMP 内的字
+        if (c < 0x80 || c > 0xFFFF)
+            continue;
+        if (m_extraGlyphs.count(c) != 0 || font->FindGlyphNoFallback((ImWchar)c) != nullptr)
+            continue;
+        // 字体文件里也没有的字会一直找不到，记在 m_extraGlyphs 里，不会反复重建
+        m_extraGlyphs.insert(c);
+        m_fontRebuildPending = true;
+    }
+}
 
-        m_texture = std::make_unique<Texture>();
-        m_texture->initWithFile("loading.png");
+const char* Editor::tr(const char* zh, const char* en)
+{
+    if (!m_chinese)
+        return en;
+    ensureGlyphs(zh);
+    return zh;
+}
 
-        float vertices[] = {
-            // 位置 (aPos)   // 纹理坐标 (aTexCoord)
-            -0.5f,  0.5f,    0.0f, 1.0f,
-            -0.5f, -0.5f,    0.0f, 0.0f,
-             0.5f, -0.5f,    1.0f, 0.0f,
-             0.5f,  0.5f,    1.0f, 1.0f
-        };
-        unsigned int indices[] = {
-            0, 1, 2,
-            0, 2, 3
-        };
+// ---------------------------------------------------------------------------
+// 生成和预览
+// ---------------------------------------------------------------------------
 
-        unsigned int VBO, VAO, EBO;
-        glGenVertexArrays(1, &VAO);
-        glGenBuffers(1, &VBO);
-        glGenBuffers(1, &EBO);
+void Editor::markChanged(bool needRender)
+{
+    m_dirty = true;
+    if (needRender)
+        requestRender();
+}
 
-        glBindVertexArray(VAO);
-
-        // 绑定并设置 VBO
-        glBindBuffer(GL_ARRAY_BUFFER, VBO);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
-
-        // 绑定并设置 EBO（索引缓冲对象）
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
-
-        //glVertexAttribPointer：
-        //    第一个参数：着色器中 layout(location = n) 的位置。
-        //    第二个参数：每个属性的数据个数（vec2 是 2）。
-        //    第三个参数：数据类型（GL_FLOAT）。
-        //    第四个参数：是否需要归一化（这里填 GL_FALSE）。
-        //    第五个参数：步长（每个顶点的字节大小）。
-        //    第六个参数：数据偏移量（在顶点数据数组中的起始位置）。
-        // a_position
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-        glEnableVertexAttribArray(0);
-        // a_texCoord
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
-        glEnableVertexAttribArray(1);
-
-        glBindVertexArray(0);
-
-        m_VAO = VAO;
-        m_VBO = VBO;
-
-        m_gen = std::make_unique<FntGen>();
-        m_gen->setEditorMode(true);
-
-        return true;
-    } while (false);
-
-    return false;
+void Editor::requestRender()
+{
+    m_needReRender = true;
+    m_lastChangeTime = nowSeconds();
 }
 
 void Editor::fntRender()
 {
     if (m_fntRenderBusy)
     {
-        if (m_fntRenderTask.valid())
+        if (!m_fntRenderTask.ready())
+            return;
+
+        bool ok = false;
+        try
         {
-            if (m_fntRenderTask.ready())
-            {
-                if (m_fntRenderTask.get() && m_gen->getPageRenderOpenglData().width > 0)
-                {
-                    auto& data = m_gen->getPageRenderOpenglData();
-                    m_texture->initWithData(data.width, data.height, (unsigned char*) &data.pixels[0], true);
-                    m_texture->setPremultipliedAlpha(false);
-                }
-                m_fntRenderBusy = false;
-            }
+            ok = m_fntRenderTask.get();
         }
-        else
+        catch (const std::exception& e)
         {
-            m_fntRenderBusy = false;
+            std::cerr << "render exception: " << e.what() << std::endl;
         }
+        m_fntRenderBusy = false;
+        finishRender(ok, nowSeconds() - m_renderStartTime);
     }
 
-    if (m_fntRenderBusy || !m_needReRender)
+    if (!m_needReRender)
         return;
 
+    // 正在拖动滑条或输入时限制生成频率
+    if (ImGui::IsAnyItemActive())
+    {
+        const double now = nowSeconds();
+        const bool idle = now - m_lastChangeTime >= kIdleRenderDelay;
+        const bool fast = m_lastRenderSeconds <= kFastRenderSeconds;
+        const bool intervalPassed = now - m_lastRenderStartTime >= kDragRenderInterval;
+        if (!idle && !(fast && intervalPassed))
+            return;
+    }
+
+    startRender();
+}
+
+void Editor::startRender()
+{
     m_needReRender = false;
 
-    if (m_gen->supportGPU() && m_config.use_gpu)
+    if (m_config.pages.empty())
     {
-        if (m_gen->run(m_config))
-        {
-            auto& data = m_gen->getPageRenderOpenglData();
-            m_texture->initWithTextureId(data.texture_id, data.width, data.height);
-            m_texture->setPremultipliedAlpha(true);
-            m_gen->clearPageRenderOpenglData();
-        }
+        m_result = RenderResult();
+        return;
+    }
+    m_showPage = std::clamp(m_showPage, 0, (int)m_config.pages.size() - 1);
+    m_renderingPage = m_showPage;
+    m_gen->setEditorShowPageIndex(m_showPage);
+
+    m_renderStartTime = nowSeconds();
+    m_lastRenderStartTime = m_renderStartTime;
+
+    // 后台线程使用配置的副本，主线程可以继续修改 m_config
+    GenerateConfig config = m_config;
+    // 界面上可能输入了不合法的值（例如最大宽度为 0），按读取配置时的规则修正后再生成
+    normalizeConfig(config);
+    if (m_gen->supportGPU() && config.use_gpu)
+    {
+        // GPU 渲染使用主线程的 OpenGL 上下文，只能同步执行
+        const bool ok = m_gen->run(config);
+        finishRender(ok, nowSeconds() - m_renderStartTime);
     }
     else
     {
         m_fntRenderBusy = true;
-        m_fntRenderTask = async::spawn([this] {
-            auto config = m_config;
-            return m_gen->run(config);
+        FntGen* gen = m_gen.get();
+        m_fntRenderTask = async::spawn([gen, config] {
+            return gen->run(config);
         });
     }
 }
 
-void Editor::openglDraw()
+void Editor::finishRender(bool ok, double seconds)
 {
-    glm::vec2 size = m_winSize;
-    float zeye = m_winSize.y / 1.154700538379252f;
-
-    // projectionMatrix
-    glm::mat4 matrixPerspective = glm::perspective(60.0f, size.x / size.y, 0.5f, zeye + size.y / 2.0f);
-    glm::mat4 projectionMatrix = matrixPerspective;
-
-    glm::vec3 eye(size.x / 2.0f, size.y / 2.0f, zeye), center(size.x / 2.0f, size.y / 2.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
-    glm::mat4 viewMatrix = glm::lookAt(eye, center, up);
-
-    if (m_texture && m_texture->texture_id() > 0)
-    {
-        m_img_shader->use();
-
-        float w = (float)m_texture->width();
-        float h = (float)m_texture->height();
-
-        float x = m_winSize.x * 0.5f - w * 0.5f;
-        float y = m_winSize.y * 0.5f - h * 0.5f;
-        float z = 0.0f;
-
-        glm::mat4 modelMatrix = glm::translate(glm::vec3(x, y, z));
-        //modelMatrix = glm::scale_slow(modelMatrix, glm::vec3(1.0f, -1.0f, 1.0f));
-
-        
-        glm::mat4 MVP = projectionMatrix * viewMatrix * modelMatrix;
-        m_img_shader->setMat4("u_MVPMatrix", MVP);
-        
-        // 激活纹理单元 0，并绑定纹理
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, m_texture->texture_id());
-        m_img_shader->setInt("u_tex0", 0);
-
-        // uv y翻转过
-        float updatedVertices[] = {
-            0.0f,  h,  0.0f, 0.0f,  // 左上
-            0.0f, 0.0f,  0.0f, 1.0f,  // 左下
-            w, 0.0f,  1.0f, 1.0f,  // 右下
-            w, h,  1.0f, 0.0f   // 右上
-        };
-        // 绑定 VBO 并更新数据
-        glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(updatedVertices), updatedVertices);
-
-        glEnable(GL_BLEND);
-        glBlendFunc(m_texture->hasPremultipliedAlpha() ? GL_ONE : GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBindVertexArray(m_VAO);
-        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
-        glDisable(GL_BLEND);
-    }
+    m_lastRenderSeconds = seconds;
+    if (ok)
+        takeRenderResult();
+    else
+        setMessage(tr("生成失败，详细信息见控制台输出", "Generation failed, see the console output"), true);
+    m_gen->clearPageRenderOpenglData();
 }
 
-void Editor::imguiDraw()
+void Editor::takeRenderResult()
 {
-    ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    const float PAD = 10.0f;
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + PAD, viewport->WorkPos.y + PAD), ImGuiCond_Always, ImVec2());
-    ImGui::SetNextWindowBgAlpha(0.35f); // Transparent background
-    if (ImGui::Begin("#Simple overlay", nullptr, window_flags))
+    const auto& data = m_gen->getPageRenderOpenglData();
+    const FntInfo& info = m_gen->getFntInfo();
+
+    RenderResult result;
+    result.page = m_renderingPage;
+    result.failedFonts = m_gen->getFailedFonts();
+
+    const FntPage* page = nullptr;
+    for (auto& p : info.pages)
     {
-        ImGui::Text("%.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
-        ImGui::Separator();
-
-        ImGui::Text("Status:");
-        ImGui::SameLine();
-        if (m_fntRenderBusy || m_needReRender)
-            ImGui::TextColored(ImVec4(0.8f, 0, 0, 1.0f), "Rendering");
-        else
-            ImGui::TextColored(ImVec4(0.0f, 0.8f, 0, 1.0f), "Free");
-    }
-    ImGui::End();
-
-
-
-    bool refresh = false;
-
-    if(ImGui::Begin("General"))
-    {
-        if(m_texture)
-            ImGui::Text("%d x %d", m_texture->width(), m_texture->height());
-
-        if (ImGui::Button("save config to file"))
-            ajson::save_to_file(m_config, "fnt_creator_edit_config.json");
-
-        refresh |= ImGui::Checkbox("use_gpu", &m_config.use_gpu);
-
-        char szbuf[2048] = { 0 };
-        std::snprintf(szbuf, sizeof(szbuf), "%s", m_config.output_file.c_str());
-        if (ImGui::InputText("output_file", szbuf, sizeof(szbuf)))
-            m_config.output_file = szbuf;
-
-
-        if (ImGui::CollapsingHeader("spacing", ImGuiTreeNodeFlags_DefaultOpen))
+        if (p.configIndex == m_renderingPage && !p.glyphs.empty())
         {
-            refresh |= ImGui::InputInt("spacing_horiz", &m_config.spacing_horiz);
-            refresh |= ImGui::InputInt("spacing_vert", &m_config.spacing_vert);
-            refresh |= ImGui::InputInt("spacing_glyph_x", &m_config.spacing_glyph_x);
-            refresh |= ImGui::InputInt("spacing_glyph_y", &m_config.spacing_glyph_y);
-            refresh |= ImGui::InputInt("line_height_padding_adcance", &m_config.line_height_padding_adcance);
-        }
-
-        if (ImGui::CollapsingHeader("glyph", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            refresh |= ImGui::InputInt("glyph_padding_yadvance", &m_config.glyph_padding_yadvance);
-            refresh |= ImGui::InputInt("glyph_padding_xadvance", &m_config.glyph_padding_xadvance);
-            refresh |= ImGui::InputInt("glyph_padding_up", &m_config.glyph_padding_up);
-            refresh |= ImGui::InputInt("glyph_padding_down", &m_config.glyph_padding_down);
-            refresh |= ImGui::InputInt("glyph_padding_left", &m_config.glyph_padding_left);
-            refresh |= ImGui::InputInt("glyph_padding_right", &m_config.glyph_padding_right);
-        }
-
-        if (ImGui::CollapsingHeader("texture", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            refresh |= ImGui::InputInt("padding_up", &m_config.padding_up);
-            refresh |= ImGui::InputInt("padding_down", &m_config.padding_down);
-            refresh |= ImGui::InputInt("padding_left", &m_config.padding_left);
-            refresh |= ImGui::InputInt("padding_right", &m_config.padding_right);
-            refresh |= ImGui::InputInt("max_width", &m_config.max_width);
-
-            refresh |= ImGui::Checkbox("is_NPOT", &m_config.is_NPOT);
-            refresh |= ImGui::Checkbox("is_fully_wrapped_mode", &m_config.is_fully_wrapped_mode);
-        }
-
-        if (ImGui::CollapsingHeader("debug", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            refresh |= ImGui::Checkbox("is_draw_debug", &m_config.is_draw_debug);
-            if (m_config.is_draw_debug)
-            {
-                refresh |= ImGui::Checkbox("is_debug_draw_glyph_all_area", &m_config.is_debug_draw_glyph_all_area);
-                refresh |= imguiColor("color_debug_draw_glyph_all_area", &m_config.color_debug_draw_glyph_all_area);
-                ImGui::Separator();
-
-                refresh |= ImGui::Checkbox("is_debug_draw_glyph_outline_thickness_area", &m_config.is_debug_draw_glyph_outline_thickness_area);
-                refresh |= imguiColor("color_debug_draw_glyph_outline_thickness_area", &m_config.color_debug_draw_glyph_outline_thickness_area);
-                ImGui::Separator();
-
-                refresh |= ImGui::Checkbox("is_debug_draw_glyph_raw_area", &m_config.is_debug_draw_glyph_raw_area);
-                refresh |= imguiColor("color_debug_draw_glyph_raw_area", &m_config.color_debug_draw_glyph_raw_area);
-                ImGui::Separator();
-
-                refresh |= ImGui::Checkbox("is_debug_draw_glyph_real_area", &m_config.is_debug_draw_glyph_real_area);
-                refresh |= imguiColor("color_debug_draw_glyph_real_area", &m_config.color_debug_draw_glyph_real_area);
-            }
-        }
-
-        ImGui::End();
-    }
-
-    if(ImGui::Begin("Text Style"))
-    {
-        auto& style = m_config.text_style;
-
-        refresh |= ImGui::SliderInt("font_size", &style.font_size, 10, 100);
-        refresh |= imguiBlendMode("blend_mode", &style.blend_mode);
-        refresh |= imguiColor("background_color", &style.background_color);
-        refresh |= ImGui::Checkbox("is_bold", &style.is_bold);
-        refresh |= ImGui::Checkbox("is_italic", &style.is_italic);
-        refresh |= imguiColor("color", &style.color);
-        refresh |= imguiTextEffect("effect", style.effect);
-        refresh |= imguiTextShadows("shadows", style.shadows);
-        ImGui::Separator();
-
-        refresh |= ImGui::SliderInt("outline_thickness", &style.outline_thickness, 0, 20);
-        refresh |= ImGui::SliderFloat("outline_thickness_render_scale", &style.outline_thickness_render_scale, 0.5, 3.0f);
-        refresh |= imguiColor("outline_color", &style.outline_color);
-        refresh |= imguiBlendMode("outline_blend_mode", &style.outline_blend_mode);
-        refresh |= imguiTextEffect("outline_effect", style.outline_effect);
-        refresh |= imguiTextShadows("outline_shadows", style.outline_shadows);
-        ImGui::Separator();
-
-
-        ImGui::End();
-    }
-
-    if (refresh)
-    {
-        m_needReRender = true;
-    }
-
-    //ImGui::ShowDemoWindow();
-}
-
-bool Editor::imguiColor(const char* label, std::string* color)
-{
-    SkColor skColor = stringToSkColor(*color);
-
-    float vcolor[] = { SkColorGetR(skColor) / 255.0f, SkColorGetG(skColor) / 255.0f, SkColorGetB(skColor) / 255.0f, SkColorGetA(skColor) / 255.0f };
-    if (ImGui::ColorEdit4(label, vcolor))
-    {
-        *color = rgbaToHex(vcolor[0] * 255, vcolor[1] * 255, vcolor[2] * 255, vcolor[3] * 255);
-        return true;
-    }
-    return false;
-}
-
-bool Editor::imguiBlendMode(const char* label, std::string* model)
-{
-    const char* arrBlendMode[] = { "Clear", "Src", "Dst", "SrcOver", "DstOver", "SrcIn", "DstIn", "SrcOut", "DstOut", "SrcATop", "DstATop", "Xor", "Plus", "Modulate", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Multiply", "Hue", "Saturation", "Color", "Luminosity", "LastCoeffMode", "LastSeparableMode", "LastMode", "Default"};
-    
-    int index = 32;
-    for (int i = 0; i < 32; ++i)
-    {
-        if (*model == arrBlendMode[i])
-        {
-            index = i;
+            page = &p;
             break;
         }
     }
 
-    if (ImGui::Combo(label, &index, arrBlendMode, IM_ARRAYSIZE(arrBlendMode)))
+    if (page && data.width > 0 && data.height > 0)
     {
-        *model = arrBlendMode[index];
-        return true;
+        bool uploaded = false;
+        if (data.texture_id != 0)
+        {
+            // GPU 渲染的纹理是预乘 alpha 的
+            uploaded = m_texture->initWithTextureId(data.texture_id, data.width, data.height);
+            m_texture->setPremultipliedAlpha(true);
+        }
+        else if (!data.pixels.empty())
+        {
+            uploaded = m_texture->initWithData(data.width, data.height, (unsigned char*)data.pixels.data(), true);
+            m_texture->setPremultipliedAlpha(false);
+        }
+
+        if (uploaded)
+        {
+            result.valid = true;
+            result.width = (int)data.width;
+            result.height = (int)data.height;
+            result.lineHeight = info.commonLineHeight;
+            result.base = info.base;
+            for (auto& g : page->glyphs)
+            {
+                PreviewGlyph pg;
+                pg.id = (uint32_t)g.codepoint;
+                pg.x = g.x;
+                pg.y = g.y;
+                pg.width = g.width;
+                pg.height = g.height;
+                pg.xoffset = g.xoffset;
+                pg.yoffset = g.yoffset;
+                pg.xadvance = g.xadvance;
+                pg.page = g.page;
+                result.glyphs[pg.id] = pg;
+            }
+        }
     }
-    return false;
+
+    m_result = std::move(result);
 }
 
-bool Editor::imguiTextEffect(const char* label, TextEffect& effect)
+void Editor::setMessage(const std::string& message, bool error)
 {
-    bool refresh = false;
-    if (ImGui::TreeNode(label))
-    {
-        const char* arrEffectType[] = { "none", "linear_gradient" };
+    m_message = message;
+    m_messageError = error;
+    if (error)
+        std::cerr << message << std::endl;
+}
+// ---------------------------------------------------------------------------
+// 文件：保存、导出、预设、拖放
+// ---------------------------------------------------------------------------
 
-        int index = 0;
-        if (effect.effect_type == "linear_gradient")
-        {
-            index = 1;
-        }
-
-        if (ImGui::Combo("linear_gradient", &index, arrEffectType, IM_ARRAYSIZE(arrEffectType)))
-        {
-            effect.effect_type = arrEffectType[index];
-            refresh = true;
-        }
-
-        if (index == 1)
-        {
-            if (effect.linear_gradient.colors.size() < 2)
-            {
-                refresh = true;
-                while ((effect.linear_gradient.colors.size() < 2))
-                {
-                    effect.linear_gradient.colors.push_back("#ffffffff");
-                    effect.linear_gradient.pos.clear();
-                }
-            }
-
-            // begin
-            float tmpV2[2] = { 0.0f };
-            tmpV2[0] = effect.linear_gradient.begin.x;
-            tmpV2[1] = effect.linear_gradient.begin.y;
-            if (ImGui::SliderFloat2("begin", tmpV2, 0.0f, 1.0f))
-            {
-                refresh = true;
-                effect.linear_gradient.begin.x = tmpV2[0];
-                effect.linear_gradient.begin.y = tmpV2[1];
-            }
-            // end
-            tmpV2[0] = effect.linear_gradient.end.x;
-            tmpV2[1] = effect.linear_gradient.end.y;
-            if (ImGui::SliderFloat2("end", tmpV2, 0.0f, 1.0f))
-            {
-                refresh = true;
-                effect.linear_gradient.end.x = tmpV2[0];
-                effect.linear_gradient.end.y = tmpV2[1];
-            }
-
-            int remove_index = -1;
-            for (size_t i = 0; i < effect.linear_gradient.colors.size(); ++i)
-            {
-                ImGui::PushID(i);
-                refresh |= imguiColor("color", &effect.linear_gradient.colors[i]);
-                if (effect.linear_gradient.colors.size() > 2)
-                {
-                    ImGui::SameLine();
-
-                    SkColor skColor = stringToSkColor(effect.linear_gradient.colors[i]);
-                    float r = SkColorGetR(skColor) / 255.0f;
-                    float g = SkColorGetG(skColor) / 255.0f;
-                    float b = SkColorGetB(skColor) / 255.0f;
-
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(r, g, b, 0.6f));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(r, g, b, 0.7f));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(r, g, b, 0.8f));
-                    if (ImGui::Button("remove"))
-                    {
-                        remove_index = (int)i;
-                    }
-                    ImGui::PopStyleColor(3);
-                }
-                ImGui::PopID();
-            }
-            if (remove_index >= 0)
-            {
-                refresh = true;
-                effect.linear_gradient.colors.erase(effect.linear_gradient.colors.begin() + (size_t)remove_index);
-                effect.linear_gradient.pos.clear();
-            }
-
-            if (ImGui::Button("add color"))
-            {
-                refresh = true;
-                effect.linear_gradient.colors.push_back("#ffffffff");
-                effect.linear_gradient.pos.clear();
-            }
-        }
-        ImGui::TreePop();
-    }
-
-    return refresh;
+fs::path Editor::configDir() const
+{
+    if (!m_configPath.empty())
+        return m_configPath.parent_path();
+    std::error_code ec;
+    fs::path cwd = fs::current_path(ec);
+    return ec ? fs::path() : cwd;
 }
 
-bool Editor::imguiTextShadows(const char* label, std::vector<TextShadow>& shadows)
+fs::path Editor::resolveOutputPath() const
 {
-    bool refresh = false;
-    ImGui::PushID(label);
+    fs::path out = pathFromUtf8(m_config.output_file);
+    if (out.is_relative())
+        out = configDir() / out;
+    return out.lexically_normal();
+}
 
-    if (ImGui::Button("add shadow"))
+bool Editor::saveConfigTo(const fs::path& path)
+{
+    std::string error;
+    if (!saveJson(path, m_config, &error))
     {
-        shadows.push_back(TextShadow());
-        refresh = true;
+        setMessage(stringFormat(tr("保存失败：%s（%s）", "Save failed: %s (%s)"), pathToUtf8(path).c_str(), error.c_str()), true);
+        return false;
     }
 
-    if (ImGui::BeginTabBar(label))
+    const bool dirChanged = m_configPath.parent_path() != path.parent_path();
+    m_configPath = path;
+    m_dirty = false;
+    setMessage(stringFormat(tr("已保存：%s", "Saved: %s"), pathToUtf8(path).c_str()), false);
+    if (dirChanged)
+        refreshPresets();
+    return true;
+}
+
+void Editor::startExport()
+{
+    if (m_exporting)
+        return;
+
+    if (m_config.output_file.empty())
     {
-        int remove_index = -1;
-        size_t index = 0;
-        for (auto& shadow : shadows)
-        {
-            index++;
-            auto name = stringFormat("shadow_%d", (int)index);
-            if (ImGui::BeginTabItem(name.c_str()))
-            {
-                ImGui::PushID(index);
-                ImGui::Text(name.c_str());
-                ImGui::SameLine();
-                if (ImGui::Button("remove"))
-                {
-                    remove_index = int(index - 1);
-                }
-
-                refresh |= ImGui::DragInt("offsetx", &shadow.offsetx);
-                refresh |= ImGui::DragInt("offsety", &shadow.offsety);
-                refresh |= ImGui::DragFloat("blur_radius", &shadow.blur_radius);
-                refresh |= imguiColor("color", &shadow.color);
-                refresh |= imguiBlendMode("blend_mode", &shadow.blend_mode);
-                //refresh |= imguiTextEffect("effect", shadow.effect);
-
-                ImGui::PopID();
-                ImGui::EndTabItem();
-            }
-        }
-
-        if (remove_index != -1)
-        {
-            shadows.erase(shadows.begin() + remove_index);
-            refresh = true;
-        }
-
-        ImGui::EndTabBar();
+        setMessage(tr("请先填写输出文件", "Please set the output file first"), true);
+        return;
     }
-    ImGui::PopID();
-    return refresh;
+
+    const fs::path out = resolveOutputPath();
+    std::error_code ec;
+    if (!out.parent_path().empty() && !fs::is_directory(out.parent_path(), ec))
+    {
+        setMessage(stringFormat(tr("输出目录不存在：%s", "Output directory does not exist: %s"), pathToUtf8(out.parent_path()).c_str()), true);
+        return;
+    }
+
+    GenerateConfig config = m_config;
+    try
+    {
+        // FntGen 用窄字符的文件接口打开文件（Windows 上是 ANSI 代码页）
+        config.output_file = out.string();
+    }
+    catch (const std::exception&)
+    {
+        setMessage(tr("输出路径里有当前系统编码无法表示的字符，请换一个路径", "The output path contains characters that the system code page can not represent"), true);
+        return;
+    }
+    m_exportPath = out;
+
+    if (config.use_gpu)
+    {
+        if (!m_exportGen)
+            m_exportGen = std::make_unique<FntGen>();
+        if (m_exportGen->supportGPU())
+        {
+            // GPU 渲染只能在主线程执行
+            ExportResult result;
+            const double start = nowSeconds();
+            result.ok = m_exportGen->run(config);
+            result.pages = m_exportGen->getFntInfo().pages.size();
+            result.seconds = nowSeconds() - start;
+            finishExport(result);
+            return;
+        }
+    }
+
+    // CPU 渲染在后台线程执行。在后台线程创建 FntGen，它拿不到 OpenGL 上下文，只会用 CPU
+    m_exporting = true;
+    setMessage(tr("正在导出…", "Exporting..."), false);
+    m_exportTask = async::spawn([config] {
+        ExportResult result;
+        const double start = nowSeconds();
+        FntGen gen;
+        result.ok = gen.run(config);
+        result.pages = gen.getFntInfo().pages.size();
+        result.seconds = nowSeconds() - start;
+        return result;
+    });
+}
+
+void Editor::pollExport()
+{
+    if (!m_exporting || !m_exportTask.ready())
+        return;
+
+    ExportResult result;
+    try
+    {
+        result = m_exportTask.get();
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "export exception: " << e.what() << std::endl;
+    }
+    m_exporting = false;
+    finishExport(result);
+}
+
+void Editor::finishExport(const ExportResult& result)
+{
+    if (result.ok)
+    {
+        setMessage(stringFormat(tr("已导出：%s（%d 页，用时 %.1f 秒）", "Exported: %s (%d page(s), %.1f s)"),
+            pathToUtf8(m_exportPath).c_str(), (int)result.pages, result.seconds), false);
+    }
+    else
+    {
+        setMessage(stringFormat(tr("导出失败：%s，详细信息见控制台输出", "Export failed: %s, see the console output"), pathToUtf8(m_exportPath).c_str()), true);
+    }
+}
+
+void Editor::refreshPresets()
+{
+    fs::path current;
+    if (m_currentPreset >= 0 && m_currentPreset < (int)m_presets.size())
+        current = m_presets[m_currentPreset].path;
+
+    std::vector<fs::path> dirs;
+    if (!m_configPath.empty())
+        dirs.push_back(configDir());
+    dirs.push_back(getExecutableDir());
+    m_presets = listPresets(dirs);
+
+    m_currentPreset = -1;
+    for (size_t i = 0; i < m_presets.size(); ++i)
+    {
+        if (!current.empty() && m_presets[i].path == current)
+            m_currentPreset = (int)i;
+    }
+}
+
+fs::path Editor::presetSaveDir() const
+{
+    // 程序目录可能没有写权限（例如安装到系统目录），优先保存到配置文件所在目录
+    fs::path base = m_configPath.empty() ? getExecutableDir() : configDir();
+    if (base.empty())
+        base = configDir();
+    return base / "presets";
+}
+
+void Editor::applyPreset(size_t index)
+{
+    if (index >= m_presets.size())
+        return;
+    const auto& entry = m_presets[index];
+
+    std::string content;
+    if (!readFile(entry.path, content))
+    {
+        setMessage(stringFormat(tr("无法读取预设：%s", "Can't read preset: %s"), pathToUtf8(entry.path).c_str()), true);
+        return;
+    }
+    if (content.find("\"text_style\"") == std::string::npos)
+    {
+        setMessage(stringFormat(tr("不是预设文件（没有 text_style）：%s", "Not a preset file (no text_style): %s"), pathToUtf8(entry.path).c_str()), true);
+        return;
+    }
+
+    PresetFile preset;
+    std::string error;
+    if (!loadJson(entry.path, preset, &error))
+    {
+        setMessage(stringFormat(tr("预设格式错误：%s（%s）", "Invalid preset: %s (%s)"), pathToUtf8(entry.path).c_str(), error.c_str()), true);
+        return;
+    }
+    normalizeTextStyle(preset.text_style);
+
+    // 连续试用多个预设时，记住第一次应用之前的效果，用来恢复
+    if (!m_styleBeforePreset)
+        m_styleBeforePreset = m_config.text_style;
+    m_config.text_style = preset.text_style;
+    m_currentPreset = (int)index;
+    markChanged();
+    setMessage(stringFormat(tr("已应用预设：%s", "Applied preset: %s"), entry.name.c_str()), false);
+}
+
+void Editor::saveCurrentAsPreset(bool overwrite)
+{
+    // 去掉首尾空白
+    std::string name = m_newPresetName;
+    const auto first = name.find_first_not_of(" \t");
+    const auto last = name.find_last_not_of(" \t");
+    name = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+
+    if (!isValidPresetName(name))
+    {
+        setMessage(tr("预设名不能为空，也不能包含 / \\ : * ? \" < > |", "The preset name can't be empty or contain / \\ : * ? \" < > |"), true);
+        return;
+    }
+
+    const fs::path dir = presetSaveDir();
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec)
+    {
+        setMessage(stringFormat(tr("无法创建目录：%s（%s）", "Can't create directory: %s (%s)"), pathToUtf8(dir).c_str(), ec.message().c_str()), true);
+        return;
+    }
+
+    const fs::path path = dir / pathFromUtf8(name + ".json");
+    if (!overwrite && fs::exists(path, ec))
+    {
+        m_presetOverwritePending = true;
+        return;
+    }
+    m_presetOverwritePending = false;
+
+    PresetFile preset;
+    preset.text_style = m_config.text_style;
+    std::string error;
+    if (!saveJson(path, preset, &error))
+    {
+        setMessage(stringFormat(tr("保存预设失败：%s（%s）", "Failed to save preset: %s (%s)"), pathToUtf8(path).c_str(), error.c_str()), true);
+        return;
+    }
+
+    setMessage(stringFormat(tr("已保存预设：%s", "Saved preset: %s"), pathToUtf8(path).c_str()), false);
+    refreshPresets();
+    for (size_t i = 0; i < m_presets.size(); ++i)
+    {
+        if (m_presets[i].path == path)
+            m_currentPreset = (int)i;
+    }
+}
+
+void Editor::onDropFiles(int count, const char** paths)
+{
+    if (m_config.pages.empty())
+        m_config.pages.push_back(PageConfig());
+    m_showPage = std::clamp(m_showPage, 0, (int)m_config.pages.size() - 1);
+    auto& fonts = m_config.pages[m_showPage].fonts;
+
+    int added = 0;
+    int ignored = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        // glfw 给出的路径是 UTF-8
+        const std::string path = paths[i];
+        if (!endsWithIgnoreCase(path, ".ttf") && !endsWithIgnoreCase(path, ".otf") && !endsWithIgnoreCase(path, ".ttc"))
+        {
+            ++ignored;
+            continue;
+        }
+        if (std::find(fonts.begin(), fonts.end(), path) != fonts.end())
+            continue;
+        fonts.push_back(path);
+        ensureGlyphs(path);
+        ++added;
+    }
+
+    if (added > 0)
+        markChanged();
+
+    if (ignored > 0)
+        setMessage(stringFormat(tr("已添加 %d 个字体，忽略了 %d 个不是 ttf/otf/ttc 的文件", "Added %d font(s), ignored %d file(s) that are not ttf/otf/ttc"), added, ignored), ignored > 0 && added == 0);
+    else
+        setMessage(stringFormat(tr("已添加 %d 个字体到第 %d 页", "Added %d font(s) to page %d"), added, m_showPage + 1), false);
 }

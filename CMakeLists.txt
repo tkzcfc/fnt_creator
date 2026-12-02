@@ -57,6 +57,7 @@ set(VENDORS_SOURCES
     3rd/imgui/imgui_widgets.cpp
     3rd/imgui/backends/imgui_impl_glfw.cpp
     3rd/imgui/backends/imgui_impl_opengl3.cpp
+    3rd/imgui/misc/cpp/imgui_stdlib.cpp
 )
 source_group("vendors" FILES ${VENDORS_SOURCES})
 
@@ -76,6 +77,7 @@ target_include_directories(${APP_NAME} PRIVATE
     3rd/stb/
     3rd/imgui/
     3rd/imgui/backends/
+    3rd/imgui/misc/cpp/
 )
 
 target_link_libraries(${APP_NAME} PRIVATE glfw skia Async++)
@@ -88,4 +90,11 @@ endif()
 
 set_target_properties(${APP_NAME} PROPERTIES
     FOLDER "apps"
+)
+
+# 编辑器的效果预设：程序目录下的 presets/
+add_custom_command(TARGET ${APP_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/example/presets
+        $<TARGET_FILE_DIR:${APP_NAME}>/presets
 )

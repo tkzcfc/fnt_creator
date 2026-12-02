@@ -36,9 +36,21 @@ public:
 
 	bool supportGPU() { return m_context != nullptr; }
 
+	// 最近一次 run 的结果（字形位置、lineHeight、base 等）。编辑模式下只有当前显示的页有数据
+	const FntInfo& getFntInfo() const { return m_fntInfo; }
+
+	// 最近一次匹配字体时加载失败的字体（配置里写的路径或字体名）
+	const std::vector<std::string>& getFailedFonts() const { return m_failedFonts; }
+
 private:
 
 	void matchFont(const GenerateConfig& config);
+
+	// 影响字体匹配结果的参数，相同时 run 跳过 matchFont，直接复用上次匹配到的字
+	std::string makeMatchKey(const GenerateConfig& config) const;
+
+	// 根据本次用到的所有字体计算 base 和 lineHeight
+	void computeLineMetrics(const GenerateConfig& config);
 
 	bool draw(const GenerateConfig& config);
 
@@ -48,7 +60,7 @@ private:
 
 	bool saveBitmapToFile(const std::string& filename, SkBitmap& bitmap);
 
-	void drawGlyphs(const GenerateConfig& config, FntPage& page, SkCanvas* canvas);
+	void drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCanvas* canvas);
 
 	bool saveFont(const GenerateConfig& config);
 
@@ -58,8 +70,12 @@ private:
 	int m_editorShowPageIndex;
 	PageRenderOpenglData m_pageRenderOpenglData;
 	std::string m_outFileName;
-	int m_maxOffsetY;
 	FntInfo m_fntInfo;
+	std::vector<std::string> m_failedFonts;
+
+	// 上次匹配字体的参数和结果（m_fntInfo.pages 中每页的 glyphs 和对应的配置页下标）
+	std::string m_matchKey;
+	std::vector<FntPage> m_matchedPages;
 
 	sk_sp<GrDirectContext> m_context;
 };

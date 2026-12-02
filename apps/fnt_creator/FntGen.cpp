@@ -16,14 +16,12 @@
 #include <assert.h>
 #include <cstdio>
 #include <cstring>
-
-// is_fully_wrapped_mode == false时
-// 开启之后 底部基准线以实际文字对齐，关闭则以文字描边对齐
-#define BASE_IN_REAL_TEXT_BOTTOM 1
+#include <cmath>
+#include <set>
+#include <unordered_map>
 
 FntGen::FntGen()
-    : m_maxOffsetY(0)
-    , m_isEditorMode(false)
+    : m_isEditorMode(false)
     , m_editorShowPageIndex(0)
 {
     m_pageRenderOpenglData.texture_id = 0;
@@ -63,23 +61,45 @@ bool FntGen::run(const GenerateConfig& config)
     m_fntInfo.scaleH = 100;
     m_fntInfo.useSmoothing = true;
     m_fntInfo.aa = 2;
+    // Cocos 不读 info 里的 padding 和 spacing（spacing 固定写 0,0），描边、阴影和 glyph_padding_* 已经计入每个字的 xoffset/yoffset
     m_fntInfo.paddingUp = 0;
     m_fntInfo.paddingRight = 0;
     m_fntInfo.paddingDown = 0;
     m_fntInfo.paddingLeft = 0;
-    m_fntInfo.spacingHoriz = config.spacing_horiz;
-    m_fntInfo.spacingVert = config.spacing_vert;
     m_fntInfo.outlineThickness = config.text_style.outline_thickness;
-    m_fntInfo.commonLineHeight = config.text_style.font_size + config.text_style.outline_thickness * 2 + config.glyph_padding_up + config.glyph_padding_down + config.line_height_padding_adcance;
-    m_fntInfo.base = config.text_style.font_size;
-    m_fntInfo.pages.clear();
+    m_fntInfo.commonLineHeight = 0;
+    m_fntInfo.base = 0;
 
     do
     {
         Clock clock;
 
-        // 匹配字体
-        matchFont(config);
+        // 匹配字体。只有字、字体、字号、粗体、斜体（以及编辑模式下显示的页）变化时才重新匹配，
+        // 其他参数变化时复用上次的结果，字形的包围盒、位置等在 initPageData 中重新计算
+        const std::string matchKey = makeMatchKey(config);
+        if (matchKey != m_matchKey)
+        {
+            m_fntInfo.pages.clear();
+            m_failedFonts.clear();
+            matchFont(config);
+            m_matchedPages = m_fntInfo.pages;
+            m_matchKey = matchKey;
+        }
+        else
+        {
+            m_fntInfo.pages = m_matchedPages;
+        }
+        for (auto& page : m_fntInfo.pages)
+        {
+            if (page.configIndex >= 0 && page.configIndex < (int)config.pages.size())
+                page.fixed_width_alignment = config.pages[page.configIndex].fixed_width_alignment;
+        }
+        computeLineMetrics(config);
+
+        if (m_fntInfo.pages.size() > 1)
+        {
+            std::cerr << "warning: " << m_fntInfo.pages.size() << " pages, but Cocos only supports a single page per fnt file" << std::endl;
+        }
 
         clock.update();
         printf("match font time: %.2fs(%dms)\n", clock.getDeltaTimeInSecs(), (int)clock.getDeltaTime());
@@ -104,10 +124,62 @@ bool FntGen::run(const GenerateConfig& config)
     return false;
 }
 
+std::string FntGen::makeMatchKey(const GenerateConfig& config) const
+{
+    // 字符串字段带长度前缀，避免不同内容拼出相同的 key
+    std::string key = stringFormat("size=%d bold=%d italic=%d editor=%d show=%d pages=%d;",
+        config.text_style.font_size, (int)config.text_style.is_bold, (int)config.text_style.is_italic,
+        (int)m_isEditorMode, m_editorShowPageIndex, (int)config.pages.size());
+    auto append = [&](const std::string& value)
+    {
+        key += std::to_string(value.size());
+        key += ':';
+        key += value;
+    };
+    for (auto& page : config.pages)
+    {
+        append(page.text);
+        key += "chars";
+        for (auto c : page.chars)
+            key += stringFormat(",%u", (unsigned)c);
+        key += "fonts";
+        for (auto& font : page.fonts)
+            append(font);
+        key += ';';
+    }
+    return key;
+}
+
 void FntGen::matchFont(const GenerateConfig& config)
 {
     // 获取系统默认的字体管理器
     sk_sp<SkFontMgr> fontMgr = SkFontMgr::RefDefault();
+    const SkFontStyle fontStyle = getFontStyle(config.text_style.is_bold, config.text_style.is_italic);
+
+    // 字体按路径（或字体名）缓存，每次 run 只加载一次；加载失败的结果也缓存，避免重复尝试
+    std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
+    auto loadTypeface = [&](const std::string& font) -> sk_sp<SkTypeface>
+    {
+        auto it = typefaceCache.find(font);
+        if (it != typefaceCache.end())
+            return it->second;
+
+        sk_sp<SkTypeface> typeface = SkTypeface::MakeFromFile(font.c_str());
+        if (!typeface)
+            typeface = SkTypeface::MakeFromName(font.c_str(), fontStyle);
+        if (!typeface)
+        {
+            std::cerr << "failed to load font: " << font << std::endl;
+            m_failedFonts.push_back(font);
+        }
+
+        typefaceCache.emplace(font, typeface);
+        return typeface;
+    };
+
+    // 多个 page 包含同一个字时只保留第一个
+    std::set<char32_t> addedCodepoints;
+
     for (size_t i = 0; i < config.pages.size(); ++i)
     {
         if (m_isEditorMode && m_editorShowPageIndex != i)
@@ -117,38 +189,39 @@ void FntGen::matchFont(const GenerateConfig& config)
                 .height = 0,
                 .glyphs = {},
                 .fileName = "",
+                .configIndex = (int)i,
             });
             continue;
         }
         auto& pageCfg = config.pages[i];
+        const int pageIndex = (int)m_fntInfo.pages.size();
 
         std::vector<GlyphInfo> glyphs;
         for (auto& codepoint : collectCodepoints(pageCfg))
         {
+            if (addedCodepoints.count(codepoint) != 0)
+            {
+                std::cerr << "warning: duplicate char id=" << (uint32_t)codepoint << " in page " << i << ", only the first one is kept" << std::endl;
+                continue;
+            }
+
             sk_sp<SkTypeface> typeface;
             for (auto& font : pageCfg.fonts)
             {
-                if (!font.empty())
-                {
-                    typeface = SkTypeface::MakeFromFile(font.c_str());
-                    if (!typeface)
-                    {
-                        typeface = SkTypeface::MakeFromName(font.c_str(), getFontStyle(config.text_style.is_bold, config.text_style.is_italic));
-                    }
-                }
+                if (font.empty())
+                    continue;
 
-                if (typeface->unicharToGlyph((SkUnichar)codepoint) == 0)
+                auto candidate = loadTypeface(font);
+                if (candidate && candidate->unicharToGlyph((SkUnichar)codepoint) != 0)
                 {
-                    typeface = nullptr;
-                }
-
-                if (typeface)
+                    typeface = candidate;
                     break;
+                }
             }
 
             if (!typeface)
             {
-                typeface = fontMgr->matchFamilyStyleCharacter(nullptr, getFontStyle(config.text_style.is_bold, config.text_style.is_italic), nullptr, 0, codepoint);
+                typeface = fontMgr->matchFamilyStyleCharacter(nullptr, fontStyle, nullptr, 0, codepoint);
 
                 if (!typeface)
                 {
@@ -166,8 +239,9 @@ void FntGen::matchFont(const GenerateConfig& config)
                 font.setTypeface(typeface);
 
                 auto glyph = getGlyphInfo(font, codepoint);
-                glyph.page = (int)i;
+                glyph.page = pageIndex;
                 glyphs.push_back(glyph);
+                addedCodepoints.insert(codepoint);
             }
         }
 
@@ -179,15 +253,44 @@ void FntGen::matchFont(const GenerateConfig& config)
                 .height = 0,
                 .glyphs = glyphs,
                 .fileName = "",
+                .configIndex = (int)i,
                 });
         }
     }
 }
 
+void FntGen::computeLineMetrics(const GenerateConfig& config)
+{
+    // Cocos 纵向排版：行顶 = 光标 y，字的顶部 = 行顶 + yoffset，换行时光标下移 lineHeight。
+    // 为了让来自不同字体的字共用一条基线，ascent/descent 取本次用到的所有字体
+    // （配置里的字体和系统回退字体）在当前字号下的最大值：
+    //   base       = ceil(ascent)                                         行顶到基线的距离
+    //   lineHeight = ceil(ascent + descent) + line_spacing
+    // 描边、阴影和 glyph_padding_* 只影响图集里每一格的大小，不影响 base 和 lineHeight。
+    SkScalar maxAscent = 0;
+    SkScalar maxDescent = 0;
+    std::set<uint32_t> visitedTypefaces;
+    for (auto& page : m_fntInfo.pages)
+    {
+        for (auto& glyphInfo : page.glyphs)
+        {
+            SkTypeface* typeface = glyphInfo.font.getTypeface();
+            if (!typeface || !visitedTypefaces.insert(typeface->uniqueID()).second)
+                continue;
+
+            SkFontMetrics metrics;
+            glyphInfo.font.getMetrics(&metrics);
+            maxAscent = std::max(maxAscent, -metrics.fAscent);
+            maxDescent = std::max(maxDescent, metrics.fDescent);
+        }
+    }
+
+    m_fntInfo.base = (int)std::ceil(maxAscent);
+    m_fntInfo.commonLineHeight = (int)std::ceil(maxAscent + maxDescent) + config.line_spacing;
+}
 
 bool FntGen::draw(const GenerateConfig& config)
 {
-    m_maxOffsetY = 0;
     for (size_t pageIndex = 0; pageIndex < m_fntInfo.pages.size(); ++pageIndex)
     {
         if (m_isEditorMode && m_editorShowPageIndex != pageIndex)
@@ -209,43 +312,58 @@ void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
     else
         page.fileName = stringFormat("%s.png", m_outFileName.c_str());
 
-
+    // 每个字的包围盒都以「基线上的笔起点」为原点，x 向右、y 向下。
+    // 包围盒 = 字形 ∪ 描边 ∪ 所有阴影的范围（外扩抗锯齿余量后取整），glyph_padding_* 只是额外留白
+    const GlyphPaints paints = createGlyphPaints(config.text_style);
+    int maxContentWidth = 0;
+    for (auto& glyphInfo : page.glyphs)
+    {
+        computeGlyphLayerBounds(glyphInfo, paints);
+        maxContentWidth = std::max(maxContentWidth, glyphInfo.contentBox.width());
+    }
 
     for (auto& glyphInfo : page.glyphs)
     {
-        glyphInfo.padding_up = 0;
-        glyphInfo.padding_down = 0;
-        glyphInfo.padding_left = 0;
-        glyphInfo.padding_right = 0;
+        // 固定宽度对齐：按本页最宽的字左右补齐
+        int alignLeft = 0;
+        int alignRight = 0;
+        if (page.fixed_width_alignment)
+        {
+            int diffWidth = maxContentWidth - glyphInfo.contentBox.width();
+            alignLeft = diffWidth / 2;
+            alignRight = diffWidth - alignLeft;
+        }
+
+        SkIRect box = glyphInfo.contentBox;
+        box.fLeft -= config.glyph_padding_left + alignLeft;
+        box.fTop -= config.glyph_padding_up;
+        box.fRight += config.glyph_padding_right + alignRight;
+        box.fBottom += config.glyph_padding_down;
+        // 负的 glyph_padding_* 可能让包围盒翻转，保证宽高不小于 0
+        box.fRight = std::max(box.fRight, box.fLeft);
+        box.fBottom = std::max(box.fBottom, box.fTop);
+        glyphInfo.box = box;
+
+        // padding、描边和阴影只扩大图集中的格子，同时从 xoffset/yoffset 中扣掉，字在屏幕上的位置不变
+        glyphInfo.width = box.width();
+        glyphInfo.height = box.height();
+        glyphInfo.xoffset = box.fLeft;
+        // glyph_padding_yadvance 为手动下移量（默认 0）
+        glyphInfo.yoffset = m_fntInfo.base + box.fTop + config.glyph_padding_yadvance;
+        glyphInfo.xadvance = (int)std::lround(glyphInfo.advance) + config.glyph_padding_xadvance;
     }
 
     if (page.fixed_width_alignment)
     {
-        // 找到本页字符最大宽高
-        int maxGlyphWidth = 0;
-        int maxGlyphHeight = 0;
+        int maxXadvance = 0;
         for (auto& glyphInfo : page.glyphs)
-        {
-            if (glyphInfo.width > maxGlyphWidth)
-                maxGlyphWidth = glyphInfo.width;
-            if (glyphInfo.height > maxGlyphHeight)
-                maxGlyphHeight = glyphInfo.height;
-        }
-
-        // 计算每个字符的偏移量
+            maxXadvance = std::max(maxXadvance, glyphInfo.xadvance);
         for (auto& glyphInfo : page.glyphs)
-        {
-            auto diffWidth = maxGlyphWidth - glyphInfo.width;
-            glyphInfo.padding_left = diffWidth / 2;
-            glyphInfo.padding_right = diffWidth - glyphInfo.padding_left;
-            
-            //auto diffHeight = maxGlyphHeight - glyphInfo.height;
-            //glyphInfo.padding_down = diffHeight / 2;
-            //glyphInfo.padding_up = diffHeight - glyphInfo.padding_down;
-        }
+            glyphInfo.xadvance = maxXadvance;
     }
 
-    // 计算最适合的最大宽度
+    // 计算最适合的图集宽度：从小到大尝试 2 的 n 次方，取第一个高度不超过宽度的
+    const int minWidth = getMinWidth(page, config);
     int maxWidth = 0;
     for (int x = 2;;)
     {
@@ -254,7 +372,7 @@ void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
         {
             max = nextPOT(max);
         }
-        if (max > getMinWidth(page, config))
+        if (max > minWidth)
         {
             if (max > config.max_width)
             {
@@ -262,7 +380,7 @@ void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
                 break;
             }
 
-            if (calculateHeight(page, config, max) <= max)
+            if (layoutGlyphs(page, config, max) <= max)
             {
                 maxWidth = max;
                 break;
@@ -274,9 +392,9 @@ void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
     if (maxWidth > config.max_width)
         maxWidth = config.max_width;
 
-    // 计算本页宽高
+    // 按最终宽度排布，确定每个字在图集中的位置和本页高度，绘制时直接使用
     page.width = maxWidth;
-    page.height = calculateHeight(page, config, maxWidth);
+    page.height = layoutGlyphs(page, config, maxWidth);
 }
 
 bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
@@ -431,184 +549,92 @@ bool FntGen::saveBitmapToFile(const std::string& filename, SkBitmap& bitmap)
     return true;
 }
 
-void FntGen::drawGlyphs(const GenerateConfig& config, FntPage& page, SkCanvas* canvas)
+void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCanvas* canvas)
 {
     canvas->clear(stringToSkColor(config.text_style.background_color));
 
-    // 描边阴影画笔
-    std::vector<SkPaint> outlineShadowPaints = createShadowPaints(config.text_style.outline_shadows);
-    // 文字描边画笔
-    SkPaint outlinePaint = createPaint(config.text_style.outline_color, config.text_style.outline_blend_mode);
-    outlinePaint.setStyle(SkPaint::kStroke_Style);
-    outlinePaint.setStrokeWidth(config.text_style.outline_thickness <= 0 ? 1 : config.text_style.outline_thickness * config.text_style.outline_thickness_render_scale);
-
-    // 描边阴影画笔
-    std::vector<SkPaint> textShadowPaints = createShadowPaints(config.text_style.shadows);
-    // 文字画笔
-    SkPaint textPaint = createPaint(config.text_style.color, config.text_style.blend_mode);
+    // 画笔与 initPageData 计算包围盒时使用的完全相同
+    GlyphPaints paints = createGlyphPaints(config.text_style);
 
     // 调试画笔
     SkPaint debugPaint;
     debugPaint.setAntiAlias(true);                // 开启抗锯齿
     debugPaint.setStyle(SkPaint::kStroke_Style);  // 设置为描边模式
     debugPaint.setStrokeWidth(1);                 // 设置描边宽度
+    // 整数像素的矩形向内缩 0.5px 再描边，1px 的线正好落在矩形内侧的一圈像素上，不会被格子的裁剪截掉一半
+    auto drawDebugIRect = [&](const SkIRect& r, SkScalar dx, SkScalar dy, const std::string& color)
+    {
+        debugPaint.setColor(stringToSkColor(color));
+        canvas->drawRect(SkRect::Make(r).makeOffset(dx, dy).makeInset(0.5f, 0.5f), debugPaint);
+    };
+    auto drawDebugRect = [&](const SkRect& r, const std::string& color)
+    {
+        debugPaint.setColor(stringToSkColor(color));
+        canvas->drawRect(r, debugPaint);
+    };
 
-    // 字符增加的宽高
-    int glyhMargin = config.text_style.outline_thickness;
+    auto drawGlyph = [&](const GlyphInfo& glyphInfo, SkScalar x, SkScalar y, const SkPaint& paint)
+    {
+        canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, x, y, glyphInfo.font, paint);
+    };
 
-    int x = config.padding_left;
-    int y = config.padding_up;
-    int maxHeight = 0;
+    // 字在图集中的位置 (x, y) 已由 layoutGlyphs 算好，这里只负责绘制
     for (auto& glyphInfo : page.glyphs)
     {
-        // 字符宽高（字符宽高+描边大小）
-        int glyphWidth = glyphInfo.width + glyhMargin * 2;
-        int glyphHeight = glyphInfo.height + glyhMargin * 2;
+        // 笔起点在图集中的位置：格子左上角对应包围盒的 (left, top)，两者都是整数，所以原点落在整数像素上
+        const SkScalar drawx = (SkScalar)(glyphInfo.x - glyphInfo.box.fLeft);
+        const SkScalar drawy = (SkScalar)(glyphInfo.y - glyphInfo.box.fTop);
 
-        // 字符实际宽高（包括字符预留距离）
-        int glyphRealWidth = glyphWidth + glyphInfo.padding_left + glyphInfo.padding_right + config.glyph_padding_left + config.glyph_padding_right;
-        int glyphRealHeight = glyphHeight + glyphInfo.padding_up + glyphInfo.padding_down + config.glyph_padding_up + config.glyph_padding_down;
-        
-        auto maxHeightBack = maxHeight;
-        maxHeight = std::max(maxHeight, glyphRealHeight);
+        // 各图层在画布上的实际范围，同时作为渐变的参考矩形
+        const SkRect glyphRect = glyphInfo.glyphBounds.makeOffset(drawx, drawy);
+        const SkRect outlineRect = glyphInfo.outlineBounds.makeOffset(drawx, drawy);
 
-        if (x + glyphRealWidth + config.padding_right >= page.width)
+        // 只在自己的格子里绘制，效果超出包围盒时也不会画到相邻的字上
+        canvas->save();
+        canvas->clipRect(SkRect::MakeXYWH((SkScalar)glyphInfo.x, (SkScalar)glyphInfo.y, (SkScalar)glyphInfo.width, (SkScalar)glyphInfo.height));
+
+        // 描边绘制
+        if (paints.hasOutline)
         {
-            y += maxHeightBack;
-            y += config.spacing_glyph_y;
-            x = config.padding_left;
-            maxHeight = glyphRealHeight;
+            // 描边阴影（使用描边画笔的几何形状，从描边外缘发出）
+            for (auto& shadowPaint : paints.outlineShadows)
+                drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
+
+            setPaintShader(paints.outline, config.text_style.outline_effect, outlineRect);
+            drawGlyph(glyphInfo, drawx, drawy, paints.outline);
         }
-        glyphInfo.x = x;
-        glyphInfo.y = y;
 
-        // 绘制相关逻辑
+        // 文字阴影
+        for (auto& shadowPaint : paints.textShadows)
+            drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
+
+        // 文字绘制
+        setPaintShader(paints.text, config.text_style.effect, glyphRect);
+        drawGlyph(glyphInfo, drawx, drawy, paints.text);
+
+        if (config.is_draw_debug)
         {
-            SkScalar drawx = x + glyhMargin + glyphInfo.padding_left + config.glyph_padding_left - glyphInfo.xoffset;
-            SkScalar drawy = y + glyhMargin + glyphInfo.padding_up + config.glyph_padding_up + glyphInfo.height - glyphInfo.yoffset;
-
-            SkScalar w = (SkScalar)glyphInfo.width;
-            SkScalar h = (SkScalar)glyphInfo.height;
-
-            // 描边绘制
-            if (config.text_style.outline_thickness > 0)
+            // 图集中的整格（包含 glyph_padding_* 和固定宽度对齐的补齐）
+            if (config.is_debug_draw_glyph_all_area)
             {
-                // 描边阴影
-                for (size_t index = 0; index < outlineShadowPaints.size(); ++index)
-                {
-                    auto& shadowPaint = outlineShadowPaints[index];
-                    //setPaintShader(shadowPaint, config.text_style.outline_shadows[index].effect, drawx, drawy - h, w, h);
-                    canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, drawx, drawy, glyphInfo.font, shadowPaint);
-                }
-
-                setPaintShader(outlinePaint, config.text_style.outline_effect, drawx, drawy - h, w, h);
-                canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, drawx, drawy, glyphInfo.font, outlinePaint);
+                if (config.glyph_padding_left != 0 || config.glyph_padding_right != 0 || config.glyph_padding_up != 0 || config.glyph_padding_down != 0)
+                    drawDebugIRect(glyphInfo.box, drawx, drawy, config.color_debug_draw_glyph_all_area);
             }
 
-            // 文字阴影
-            for (size_t index = 0; index < textShadowPaints.size(); ++index)
-            {
-                auto& shadowPaint = textShadowPaints[index];
-                //setPaintShader(shadowPaint, config.text_style.shadows[index].effect, drawx, drawy - h, w, h);
-                canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, drawx, drawy, glyphInfo.font, shadowPaint);
-            }
+            // 字形 ∪ 描边 ∪ 阴影的范围（取整后，不含 glyph_padding_*）
+            if (config.is_debug_draw_glyph_real_area && !glyphInfo.contentBox.isEmpty())
+                drawDebugIRect(glyphInfo.contentBox, drawx, drawy, config.color_debug_draw_glyph_real_area);
 
-            // 文字绘制
-            setPaintShader(textPaint, config.text_style.effect, drawx, drawy - h, w, h);
-            canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, drawx, drawy, glyphInfo.font, textPaint);
+            // 描边后的路径范围
+            if (config.is_debug_draw_glyph_outline_thickness_area && paints.hasOutline && !outlineRect.isEmpty())
+                drawDebugRect(outlineRect, config.color_debug_draw_glyph_outline_thickness_area);
 
-            if (config.is_draw_debug)
-            {
-                // 绘制字符全部区域
-                if (config.is_debug_draw_glyph_all_area)
-                {
-                    if (config.glyph_padding_left != 0 || config.glyph_padding_right != 0 || config.glyph_padding_up != 0 || config.glyph_padding_down != 0)
-                    {
-                        // 绘制字符不带描边区域
-                        SkRect rect = SkRect::MakeXYWH(x, y, glyphRealWidth, glyphRealHeight);
-                        debugPaint.setColor(stringToSkColor(config.color_debug_draw_glyph_all_area));
-                        canvas->drawRect(rect, debugPaint);
-                    }
-                }
-
-                if (config.is_debug_draw_glyph_real_area)
-                {
-                    // 绘制字符实际区域
-                    SkRect rect = SkRect::MakeXYWH(x + config.glyph_padding_left, y + config.glyph_padding_up, glyphWidth + glyphInfo.padding_left + glyphInfo.padding_right, glyphHeight + glyphInfo.padding_up + glyphInfo.padding_down);
-                    debugPaint.setColor(stringToSkColor(config.color_debug_draw_glyph_real_area));
-                    canvas->drawRect(rect, debugPaint);
-                }
-
-                // 绘制字符+描边区域
-                if (config.is_debug_draw_glyph_outline_thickness_area && config.text_style.outline_thickness > 0)
-                {
-                    SkRect rect = SkRect::MakeXYWH(x + config.glyph_padding_left + glyphInfo.padding_left, y + config.glyph_padding_up + glyphInfo.padding_up, glyphWidth, glyphHeight);
-                    debugPaint.setColor(stringToSkColor(config.color_debug_draw_glyph_outline_thickness_area));
-                    canvas->drawRect(rect, debugPaint);
-                }
-
-                if (config.is_debug_draw_glyph_raw_area)
-                {
-                    // 绘制字符不带描边区域
-                    SkRect rect = SkRect::MakeXYWH(x + config.glyph_padding_left + glyphInfo.padding_left + glyhMargin, y + config.glyph_padding_up + glyphInfo.padding_up + glyhMargin, glyphInfo.width, glyphInfo.height);
-                    debugPaint.setColor(stringToSkColor(config.color_debug_draw_glyph_raw_area));
-                    canvas->drawRect(rect, debugPaint);
-                }
-            }
+            // 字形轮廓范围
+            if (config.is_debug_draw_glyph_raw_area && !glyphRect.isEmpty())
+                drawDebugRect(glyphRect, config.color_debug_draw_glyph_raw_area);
         }
 
-        x += glyphRealWidth;
-        x += config.spacing_glyph_x;
-
-        glyphInfo.yoffset += config.glyph_padding_yadvance;
-        glyphInfo.yoffset += config.line_height_padding_adcance;
-
-        if (config.is_fully_wrapped_mode)
-        {
-            m_maxOffsetY = std::max(m_maxOffsetY, glyphInfo.yoffset);
-        }
-        else
-        {
-#if BASE_IN_REAL_TEXT_BOTTOM
-            m_maxOffsetY = std::max(m_maxOffsetY, glyphInfo.yoffset + glyhMargin);
-#else
-            m_maxOffsetY = std::max(m_maxOffsetY, glyphInfo.yoffset);
-#endif
-        }
-
-        // 偏移值计算
-        int diffVal = int(glyphInfo.font.getSize() - glyphInfo.height);
-        glyphInfo.yoffset = glyphInfo.yoffset + diffVal;
-
-        int leftSpace = std::max(glyphInfo.xadvance - glyphInfo.width, 0);
-
-        // 字符描边距离
-        glyphInfo.width = glyphRealWidth;
-        glyphInfo.height = glyphRealHeight;
-        glyphInfo.xoffset = glyphInfo.xoffset - (leftSpace / 2);
-#if BASE_IN_REAL_TEXT_BOTTOM
-        if (!config.is_fully_wrapped_mode)
-            glyphInfo.yoffset = glyphInfo.yoffset + glyhMargin;
-#endif
-
-        // 外部文件自定义增加距离
-        //glyphInfo.xadvance = glyphInfo.xadvance + glyhMargin * 2 + config.glyph_padding_left + config.glyph_padding_right;
-        glyphInfo.xadvance += config.glyph_padding_xadvance;
-    }
-
-
-    if (page.fixed_width_alignment)
-    {
-        int maxXadvance = 0;
-        for (auto& glyphInfo : page.glyphs)
-        {
-            if (glyphInfo.xadvance > maxXadvance)
-                maxXadvance = glyphInfo.xadvance;
-        }
-        for (auto& glyphInfo : page.glyphs)
-        {
-            glyphInfo.xadvance = maxXadvance;
-        }
+        canvas->restore();
     }
 
     canvas->flush();
@@ -643,12 +669,7 @@ bool FntGen::saveFont(const GenerateConfig& config)
             outHeight = page.height;
     }
 
-    if (config.is_fully_wrapped_mode)
-    {
-        m_fntInfo.commonLineHeight += m_maxOffsetY;
-    }
-
-    fprintf(f, "info face=\"arial\" size=%d bold=%d italic=%d charset=\"%s\" unicode=%d stretchH=%d smooth=%d aa=%d padding=%d,%d,%d,%d spacing=%d,%d outline=%d\r\n", m_fntInfo.fontSize, m_fntInfo.isBold, m_fntInfo.isItalic, m_fntInfo.useUnicode ? "" : "ANSI", m_fntInfo.useUnicode, m_fntInfo.scaleH, m_fntInfo.useSmoothing, m_fntInfo.aa, m_fntInfo.paddingUp, m_fntInfo.paddingRight, m_fntInfo.paddingDown, m_fntInfo.paddingLeft, m_fntInfo.spacingHoriz, m_fntInfo.spacingVert, m_fntInfo.outlineThickness);
+    fprintf(f, "info face=\"arial\" size=%d bold=%d italic=%d charset=\"%s\" unicode=%d stretchH=%d smooth=%d aa=%d padding=%d,%d,%d,%d spacing=0,0 outline=%d\r\n", m_fntInfo.fontSize, m_fntInfo.isBold, m_fntInfo.isItalic, m_fntInfo.useUnicode ? "" : "ANSI", m_fntInfo.useUnicode, m_fntInfo.scaleH, m_fntInfo.useSmoothing, m_fntInfo.aa, m_fntInfo.paddingUp, m_fntInfo.paddingRight, m_fntInfo.paddingDown, m_fntInfo.paddingLeft, m_fntInfo.outlineThickness);
     fprintf(f, "common lineHeight=%d base=%d scaleW=%d scaleH=%d pages=%d packed=%d alphaChnl=%d redChnl=%d greenChnl=%d blueChnl=%d\r\n", m_fntInfo.commonLineHeight, m_fntInfo.base, outWidth, outHeight, int(numPages), fourChnlPacked, alphaChnl, redChnl, greenChnl, blueChnl);
 
     for (size_t n = 0; n < numPages; n++)
