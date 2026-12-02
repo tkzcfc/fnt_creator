@@ -18,6 +18,7 @@ public:
 
 	~FntGen();
 
+	// 统一校验/归一化配置的副本，不修改调用方的设置。
 	bool run(const GenerateConfig& config);
 
 	void setEditorMode(bool value) { m_isEditorMode = value; }
@@ -36,7 +37,7 @@ public:
 
 	bool supportGPU() { return m_context != nullptr; }
 
-	// 最近一次 run 的结果（字形位置、lineHeight、base 等）。编辑模式下只有当前显示的页有数据
+	// 最近一次 run 的结果。所有页参与字体匹配、去重及全局度量；编辑模式下仅当前页计算图集位置
 	const FntInfo& getFntInfo() const { return m_fntInfo; }
 
 	// 最近一次匹配字体时加载失败的字体（配置里写的路径或字体名）
@@ -54,7 +55,7 @@ private:
 
 	bool draw(const GenerateConfig& config);
 
-	void initPageData(const GenerateConfig& config, FntPage& page, int pageIndex);
+	bool initPageData(const GenerateConfig& config, FntPage& page, int pageIndex);
 
 	bool drawPage(const GenerateConfig& config, FntPage& page);
 

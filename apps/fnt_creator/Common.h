@@ -179,7 +179,7 @@ struct GenerateConfig
         padding_down = 0;
         padding_left = 0;
         padding_right = 0;
-        is_NPOT = true;
+        power_of_two = true;
         max_width = 4096;
 
         is_draw_debug = false;
@@ -203,7 +203,7 @@ struct GenerateConfig
     // 图集中相邻两行格子之间的纵向间隔（像素）
     int spacing_glyph_y;
 
-    // 行距：加到 lineHeight 上的像素数，可为负（旧名 line_height_padding_adcance，读取时自动转换）
+    // 行距：加到 lineHeight 上的像素数，可为负
     int line_spacing;
 
     // 每个字的 xadvance 额外增加的像素数（固定字距，也可以用 Label.spacingX）
@@ -225,8 +225,8 @@ struct GenerateConfig
     int padding_left;
     // 生成的图片距离右边间距
     int padding_right;
-    // 为 true 时图集宽高取 2 的 n 次方（名字与含义相反，为兼容旧配置保留）
-    bool is_NPOT;
+    // 为 true 时图集宽高取 2 的 n 次方
+    bool power_of_two;
     // 输出图片最大宽度
     int max_width;
 
@@ -265,7 +265,7 @@ AJSON(GenerateConfig,
     padding_right,
     padding_down,
     padding_left,
-    is_NPOT,
+    power_of_two,
     max_width,
     is_draw_debug,
     text_style,

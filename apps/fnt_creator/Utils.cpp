@@ -106,7 +106,7 @@ int layoutGlyphs(FntPage& page, const GenerateConfig& config, int atlasWidth)
     for (auto&& glyphInfo : page.glyphs)
     {
         // 放不下时换行（行首的字即使超宽也不换行，避免产生空行）
-        if (x > config.padding_left && x + glyphInfo.width + config.padding_right >= atlasWidth)
+        if (x > config.padding_left && x + glyphInfo.width + config.padding_right > atlasWidth)
         {
             y += rowHeight + config.spacing_glyph_y;
             x = config.padding_left;
@@ -121,7 +121,7 @@ int layoutGlyphs(FntPage& page, const GenerateConfig& config, int atlasWidth)
 
     y += rowHeight;
 
-    if (config.is_NPOT)
+    if (config.power_of_two)
     {
         // 2的n次方之后底部留白小于配置的留白距离
         if (nextPOT(y) - y < config.padding_down)

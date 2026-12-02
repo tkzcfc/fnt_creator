@@ -48,8 +48,16 @@ FntGen::~FntGen()
 {
 }
 
-bool FntGen::run(const GenerateConfig& config)
+bool FntGen::run(const GenerateConfig& inputConfig)
 {
+    GenerateConfig config = inputConfig;
+    normalizeConfig(config);
+    clearPageRenderOpenglData();
+    if (!m_isEditorMode && config.output_file.empty())
+    {
+        std::cerr << "output_file is empty" << std::endl;
+        return false;
+    }
     m_outFileName = config.output_file;
     if (endsWithIgnoreCase(m_outFileName, ".fnt"))
         m_outFileName = m_outFileName.substr(0, m_outFileName.length() - 4);
@@ -74,7 +82,7 @@ bool FntGen::run(const GenerateConfig& config)
     {
         Clock clock;
 
-        // 匹配字体。只有字、字体、字号、粗体、斜体（以及编辑模式下显示的页）变化时才重新匹配，
+        // 匹配字体。只有字、字体、字号、粗体、斜体变化时才重新匹配，
         // 其他参数变化时复用上次的结果，字形的包围盒、位置等在 initPageData 中重新计算
         const std::string matchKey = makeMatchKey(config);
         if (matchKey != m_matchKey)
@@ -94,9 +102,14 @@ bool FntGen::run(const GenerateConfig& config)
             if (page.configIndex >= 0 && page.configIndex < (int)config.pages.size())
                 page.fixed_width_alignment = config.pages[page.configIndex].fixed_width_alignment;
         }
+        if (m_fntInfo.pages.empty())
+        {
+            std::cerr << "No glyphs generated: check page text and available fonts" << std::endl;
+            return false;
+        }
         computeLineMetrics(config);
 
-        if (m_fntInfo.pages.size() > 1)
+        if (!m_isEditorMode && m_fntInfo.pages.size() > 1)
         {
             std::cerr << "warning: " << m_fntInfo.pages.size() << " pages, but Cocos only supports a single page per fnt file" << std::endl;
         }
@@ -127,9 +140,9 @@ bool FntGen::run(const GenerateConfig& config)
 std::string FntGen::makeMatchKey(const GenerateConfig& config) const
 {
     // 字符串字段带长度前缀，避免不同内容拼出相同的 key
-    std::string key = stringFormat("size=%d bold=%d italic=%d editor=%d show=%d pages=%d;",
+    std::string key = stringFormat("size=%d bold=%d italic=%d pages=%d;",
         config.text_style.font_size, (int)config.text_style.is_bold, (int)config.text_style.is_italic,
-        (int)m_isEditorMode, m_editorShowPageIndex, (int)config.pages.size());
+        (int)config.pages.size());
     auto append = [&](const std::string& value)
     {
         key += std::to_string(value.size());
@@ -182,23 +195,14 @@ void FntGen::matchFont(const GenerateConfig& config)
 
     for (size_t i = 0; i < config.pages.size(); ++i)
     {
-        if (m_isEditorMode && m_editorShowPageIndex != i)
-        {
-            m_fntInfo.pages.push_back(FntPage{
-                .width = 0,
-                .height = 0,
-                .glyphs = {},
-                .fileName = "",
-                .configIndex = (int)i,
-            });
-            continue;
-        }
         auto& pageCfg = config.pages[i];
         const int pageIndex = (int)m_fntInfo.pages.size();
 
         std::vector<GlyphInfo> glyphs;
         for (auto& codepoint : collectCodepoints(pageCfg))
         {
+            if (codepoint == U'\n' || codepoint == U'\r')
+                continue;
             if (addedCodepoints.count(codepoint) != 0)
             {
                 std::cerr << "warning: duplicate char id=" << (uint32_t)codepoint << " in page " << i << ", only the first one is kept" << std::endl;
@@ -291,21 +295,26 @@ void FntGen::computeLineMetrics(const GenerateConfig& config)
 
 bool FntGen::draw(const GenerateConfig& config)
 {
-    for (size_t pageIndex = 0; pageIndex < m_fntInfo.pages.size(); ++pageIndex)
+    // 先检查所有待导出的页面，避免后面的页超宽时已经写出前面的图片。
+    for (size_t i = 0; i < m_fntInfo.pages.size(); ++i)
     {
-        if (m_isEditorMode && m_editorShowPageIndex != pageIndex)
+        auto& page = m_fntInfo.pages[i];
+        if (m_isEditorMode && m_editorShowPageIndex != page.configIndex)
             continue;
-
-        auto& page = m_fntInfo.pages[pageIndex];
-
-        initPageData(config, page, pageIndex);
+        if (!initPageData(config, page, (int)i))
+            return false;
+    }
+    for (auto& page : m_fntInfo.pages)
+    {
+        if (m_isEditorMode && m_editorShowPageIndex != page.configIndex)
+            continue;
         if (!drawPage(config, page))
             return false;
     }
     return true;
 }
 
-void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageIndex)
+bool FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageIndex)
 {
     if (m_fntInfo.pages.size() > 1)
         page.fileName = stringFormat("%s%d.png", m_outFileName.c_str(), pageIndex);
@@ -362,39 +371,33 @@ void FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
             glyphInfo.xadvance = maxXadvance;
     }
 
-    // 计算最适合的图集宽度：从小到大尝试 2 的 n 次方，取第一个高度不超过宽度的
-    const int minWidth = getMinWidth(page, config);
-    int maxWidth = 0;
-    for (int x = 2;;)
+    // POT 模式下最大宽度也必须是 2 的幂，不能在最终截成任意宽度。
+    int widthLimit = config.max_width;
+    if (config.power_of_two)
     {
-        auto max = x;
-        if (config.is_NPOT)
-        {
-            max = nextPOT(max);
-        }
-        if (max > minWidth)
-        {
-            if (max > config.max_width)
-            {
-                maxWidth = max;
-                break;
-            }
-
-            if (layoutGlyphs(page, config, max) <= max)
-            {
-                maxWidth = max;
-                break;
-            }
-        }
-
-        x *= 2;
+        widthLimit = 1;
+        while (widthLimit <= config.max_width / 2)
+            widthLimit *= 2;
     }
-    if (maxWidth > config.max_width)
-        maxWidth = config.max_width;
+    const int minWidth = getMinWidth(page, config);
+    if (minWidth > widthLimit)
+    {
+        std::cerr << "Page " << page.configIndex << " requires a glyph cell plus atlas padding of "
+                  << minWidth << "px, exceeding the usable max_width " << widthLimit << "px" << std::endl;
+        return false;
+    }
 
-    // 按最终宽度排布，确定每个字在图集中的位置和本页高度，绘制时直接使用
-    page.width = maxWidth;
-    page.height = layoutGlyphs(page, config, maxWidth);
+    int width = std::min(2, widthLimit);
+    while (width < widthLimit)
+    {
+        if (width >= minWidth && layoutGlyphs(page, config, width) <= width)
+            break;
+        width = width > widthLimit / 2 ? widthLimit : width * 2;
+    }
+    page.width = width;
+    // 仅含空格的页仍有有效步进，使用至少 1px 的透明图集。
+    page.height = std::max(layoutGlyphs(page, config, width), 1);
+    return true;
 }
 
 bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
@@ -676,14 +679,19 @@ bool FntGen::saveFont(const GenerateConfig& config)
     {
         auto&& page = m_fntInfo.pages[n];
         fprintf(f, "page id=%d file=\"%s\"\r\n", (int)n, getBasename(page.fileName).c_str());
-
-        fprintf(f, "chars count=%d\r\n", (int)page.glyphs.size());
+    }
+    size_t charCount = 0;
+    for (const auto& page : m_fntInfo.pages)
+        charCount += page.glyphs.size();
+    fprintf(f, "chars count=%zu\r\n", charCount);
+    for (const auto& page : m_fntInfo.pages)
+    {
         for (auto&& glyphInfo : page.glyphs)
         {
             fprintf(f, "char id=%lld   x=%d     y=%d     width=%d    height=%d    xoffset=%d     yoffset=%d     xadvance=%d    page=%d  chnl=%d\r\n", (long long)glyphInfo.codepoint, glyphInfo.x, glyphInfo.y, glyphInfo.width, glyphInfo.height, glyphInfo.xoffset, glyphInfo.yoffset, glyphInfo.xadvance, glyphInfo.page, glyphInfo.chnl);
         }
     }
 
-    fclose(f);
-    return true;
+    const bool ok = std::ferror(f) == 0;
+    return std::fclose(f) == 0 && ok;
 }

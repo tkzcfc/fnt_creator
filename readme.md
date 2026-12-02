@@ -39,8 +39,8 @@
 | `glyph_padding_up` / `down` / `left` / `right` | `0` | 每个字的格子四周的额外留白。只扩大图集里的格子，同时从 xoffset/yoffset 中扣除，字在屏幕上的位置不变 |
 | `spacing_glyph_x` / `spacing_glyph_y` | `1` / `1` | 图集里相邻格子之间的横向 / 纵向间隔，不能小于 0 |
 | `padding_up` / `down` / `left` / `right` | `0` | 图集四周的留白，不能小于 0 |
-| `is_NPOT` | `true` | 为 `true` 时图集宽高取 2 的 n 次方（名字与含义相反，为兼容旧配置保留） |
-| `max_width` | `4096` | 图集最大宽度。小于等于 0 时按 2048 处理 |
+| `power_of_two` | `true` | 为 `true` 时图集宽高取 2 的 n 次方 |
+| `max_width` | `4096` | 图集最大宽度。小于等于 0 时按 2048 处理；`power_of_two=true` 时上限向下取 2 的幂。单个字格加图集左右留白超出上限时生成失败 |
 | `is_draw_debug` | `false` | 在图集上画出每个字的格子和各图层范围，用于调试（其余调试选项只能在编辑模式里修改） |
 | `text_style` | | 文字样式，见下文 |
 | `pages` | | 页面列表，见下文 |
@@ -96,13 +96,17 @@
 | `fonts` | `[]` | 字体文件路径或字体名，每个字按顺序使用第一个包含它的字体，都没有时使用系统字体 |
 | `fixed_width_alignment` | `false` | 等宽：本页所有字的格子按最宽的字居中补齐，xadvance 取最大值。适合数字 |
 
-多个 page 包含同一个字时只保留第一个。
+多个 page 包含同一个字时只保留第一个。编辑器仅绘制当前页，但所有页共同参与字体匹配、去重和 base / lineHeight 计算，与导出一致。空页和去重后没有字的页不输出；没有任何可生成字形时报告失败。
 
-### 旧配置兼容
+字体回退后仍找不到的字符会打印提示并跳过，因此导出成功只表示生成了非空结果，不代表覆盖了所有请求字符。应检查所需文字的完整覆盖。字体文件的相对路径按程序工作目录解析；可以使用绝对路径消除歧义。
 
-- `line_height_padding_adcance` 已改名为 `line_spacing`。读到旧名字时按 `line_spacing` 处理并打印提示；两个都写时使用 `line_spacing`。
-- 已删除的字段 `spacing_horiz`、`spacing_vert`（字距请用 Label.spacingX）、`is_fully_wrapped_mode` 出现在配置里时会被忽略。
-- 旧示例里为防止截断设置的大 `glyph_padding_*` 已不需要，改为 0 后字在屏幕上的效果不变，图集更小。
+## 生成结果检查
+
+测试自然字距时，配置中的 `glyph_padding_xadvance` 和 Label / 排版预览的 `spacingX` 都应设为 0。全角标点使用字体本身的 advance，墨迹之间的空隙不等于额外字距。
+
+- `python3 tools/check_glyph_edges.py output.fnt` 检查字格是否越界、最外圈及格子外的 alpha（要求透明背景），同时校验页号和字符计数，拒绝空结果。
+- `python3 tools/cocos_layout_sim.py a.fnt "HelloWorld中文测试，你好。世界！" --compare b.fnt --spacing-x 0 --color FFFFFF --max-diff 1` 比较白色字形本体。缺字、筛选后没有可见字形、结果长度或字符顺序不一致都会失败；也检查光标位置、base 和 lineHeight。镂空字或非白色文字应调整颜色和 alpha 筛选条件。
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_layout_tools.py` 运行检查工具的反例回归测试。测试数据创建在临时目录。
 
 ## 编译
 

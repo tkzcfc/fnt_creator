@@ -412,8 +412,7 @@ void Editor::startRender()
 
     // 后台线程使用配置的副本，主线程可以继续修改 m_config
     GenerateConfig config = m_config;
-    // 界面上可能输入了不合法的值（例如最大宽度为 0），按读取配置时的规则修正后再生成
-    normalizeConfig(config);
+    // FntGen::run 统一归一化预览和导出使用的参数。
     if (m_gen->supportGPU() && config.use_gpu)
     {
         // GPU 渲染使用主线程的 OpenGL 上下文，只能同步执行
@@ -436,7 +435,10 @@ void Editor::finishRender(bool ok, double seconds)
     if (ok)
         takeRenderResult();
     else
+    {
+        m_result = RenderResult();
         setMessage(tr("生成失败，详细信息见控制台输出", "Generation failed, see the console output"), true);
+    }
     m_gen->clearPageRenderOpenglData();
 }
 

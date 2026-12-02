@@ -18,7 +18,8 @@ Cocos 排版规则（Creator 3.8 text-processing.ts:843/868，cocos2d-x CCLabelT
 用法：
   cocos_layout_sim.py a.fnt "文本" [--alpha 200] [--color FFFFFF --tol 60] [--spacing-x 0]
   cocos_layout_sim.py a.fnt "文本" --compare b.fnt [--max-diff 1]
-      比较两份 fnt 中每个字相对光标/行顶的可见位置，差值超过 --max-diff 时返回非 0
+      比较两份 fnt 中每个字的光标与可见位置，差值超过 --max-diff 时返回非 0。
+      缺字、可见字形消失、空结果、字符或长度不符以及 base/lineHeight 不同均失败。
 """
 import argparse
 import os
@@ -29,7 +30,8 @@ import zlib
 
 
 def read_png(path):
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as source:
+        data = source.read()
     pos, idat, w, h = 8, b'', 0, 0
     while pos < len(data):
         ln, typ = struct.unpack('>I4s', data[pos:pos + 8])
@@ -71,21 +73,37 @@ def read_png(path):
 
 def parse_fnt(path):
     info, common, pages, chars = {}, {}, [], {}
-    for line in open(path, encoding='utf-8'):
-        tag = line.split(' ', 1)[0]
-        kv = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', line))
-        if tag == 'info':
-            info = kv
-        elif tag == 'common':
-            common = {k: int(v) for k, v in kv.items()}
-        elif tag == 'page':
-            pages.append(kv['file'].strip('"'))
-        elif tag == 'char':
-            cid = int(kv['id'])
-            if cid in chars:
-                print(f'warning: duplicate char id={cid}', file=sys.stderr)
-                continue
-            chars[cid] = {k: int(kv[k]) for k in ('x', 'y', 'width', 'height', 'xoffset', 'yoffset', 'xadvance', 'page')}
+    declared_count = None
+    with open(path, encoding='utf-8') as source:
+        for line in source:
+            tag = line.split(' ', 1)[0]
+            kv = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', line))
+            if tag == 'info':
+                info = kv
+            elif tag == 'common':
+                common = {k: int(v) for k, v in kv.items()}
+            elif tag == 'page':
+                if int(kv['id']) != len(pages):
+                    raise ValueError('page ids must be contiguous and start at 0')
+                pages.append(kv['file'].strip('"'))
+            elif tag == 'chars':
+                if declared_count is not None:
+                    raise ValueError('expected a single global chars count')
+                declared_count = int(kv['count'])
+            elif tag == 'char':
+                cid = int(kv['id'])
+                if cid in chars:
+                    raise ValueError(f'duplicate char id={cid}')
+                chars[cid] = {k: int(kv[k]) for k in ('x', 'y', 'width', 'height', 'xoffset', 'yoffset', 'xadvance', 'page')}
+    if not pages or not chars:
+        raise ValueError('fnt has no pages or glyphs')
+    if common.get('pages') != len(pages) or declared_count != len(chars):
+        raise ValueError('declared pages/chars count does not match the actual records')
+    for cid, c in chars.items():
+        if not 0 <= c['page'] < len(pages):
+            raise ValueError(f'char {cid}: invalid page {c["page"]}')
+        if min(c[k] for k in ('x', 'y', 'width', 'height')) < 0:
+            raise ValueError(f'char {cid}: negative atlas rectangle')
     if len(pages) > 1:
         print(f'warning: {len(pages)} pages, Cocos only supports a single page', file=sys.stderr)
     return info, common, pages, chars
@@ -117,13 +135,18 @@ def simulate(fnt_path, text, args):
     _, common, pages, chars = parse_fnt(fnt_path)
     page_rows = [read_png(os.path.join(os.path.dirname(fnt_path), p))[2] for p in pages]
     base = common['base']
+    for cid, c in chars.items():
+        rows = page_rows[c['page']]
+        if c['y'] + c['height'] > len(rows) or c['x'] + c['width'] > len(rows[0]) // 4:
+            raise ValueError(f'char {cid}: cell is outside the atlas')
     pen, result = 0, []
     for ch in text:
         c = chars.get(ord(ch))
         if c is None:
-            print(f'warning: char {ch!r} ({ord(ch)}) not in fnt', file=sys.stderr)
-            continue
+            raise ValueError(f'char {ch!r} ({ord(ch)}) not in fnt')
         ink = ink_box(page_rows[c['page']], c, args)
+        if ink is None and not ch.isspace():
+            raise ValueError(f'char {ch!r} ({ord(ch)}) has no visible pixels under the selected alpha/color filter')
         item = {'ch': ch, 'pen': pen, 'ink': None}
         if ink:
             l, t, r, b = ink
@@ -152,17 +175,32 @@ def print_layout(path, common, result):
 
 
 def compare(a, b, max_diff):
+    if not a or len(a) != len(b):
+        print(f'FAIL: result lengths differ or are empty ({len(a)} vs {len(b)})')
+        return False
     keys = ('rel_left', 'rel_right', 'top', 'bottom')
-    worst = 0
-    print(f'{"":2} ' + ' '.join(f'{k:>10}' for k in keys) + '   (B - A)')
-    for ia, ib in zip(a, b):
-        if ia['ink'] is None or ib['ink'] is None:
+    worst, visible_count, ok = 0, 0, True
+    print(f'{"":2} ' + ' '.join(f'{k:>10}' for k in ('pen', *keys)) + '   (B - A)')
+    for index in range(len(a)):
+        ia, ib = a[index], b[index]
+        if ia['ch'] != ib['ch']:
+            print(f'FAIL: character mismatch at {index}: {ia["ch"]!r} vs {ib["ch"]!r}')
+            ok = False
             continue
+        pen_diff = ib['pen'] - ia['pen']
+        worst = max(worst, abs(pen_diff))
+        if ia['ink'] is None or ib['ink'] is None:
+            if ia['ink'] != ib['ink'] or not ia['ch'].isspace():
+                print(f'FAIL: missing visible glyph at {index}: {ia["ch"]!r}')
+                ok = False
+            continue
+        visible_count += 1
         diffs = [ib['ink'][k] - ia['ink'][k] for k in keys]
         worst = max(worst, *(abs(d) for d in diffs))
-        print(f'{ia["ch"]} ' + ' '.join(f'{d:>10}' for d in diffs))
-    print(f'max |diff| = {worst}px (limit {max_diff}px): {"OK" if worst <= max_diff else "FAIL"}')
-    return worst <= max_diff
+        print(f'{ia["ch"]} ' + ' '.join(f'{d:>10}' for d in (pen_diff, *diffs)))
+    ok = ok and visible_count > 0 and worst <= max_diff
+    print(f'compared {visible_count} visible glyphs; max |diff| = {worst}px (limit {max_diff}px): {"OK" if ok else "FAIL"}')
+    return ok
 
 
 def main():
@@ -186,9 +224,17 @@ def main():
         print()
         print_layout(args.compare, common_b, result_b)
         print(f'\ncompare: A={args.fnt}  B={args.compare}')
-        return 0 if compare(result, result_b, args.max_diff) else 1
+        metrics_ok = all(common[k] == common_b[k] for k in ('base', 'lineHeight'))
+        if not metrics_ok:
+            print('FAIL: base/lineHeight differ')
+        positions_ok = compare(result, result_b, args.max_diff)
+        return 0 if metrics_ok and positions_ok else 1
     return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, IndexError, OSError, zlib.error, struct.error) as e:
+        print(f'FAIL: {e}', file=sys.stderr)
+        sys.exit(1)

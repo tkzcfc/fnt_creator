@@ -6,7 +6,7 @@
   outside  所有格子以外的像素 alpha 必须全部 <= --max-alpha。
            不满足说明有内容画到了格子之间的间隔或图集留白里（例如发光渗到相邻的格子）。
 
-宽或高为 0 的格子（如空格）跳过 edge 检查。要求背景透明。
+宽或高为 0 的格子（如空格）跳过 edge 检查。要求背景透明；没有可检查字格的结果不能通过。
 
 用法：
   check_glyph_edges.py a.fnt [b.fnt ...] [--max-alpha 0] [--verbose]
@@ -67,7 +67,7 @@ def check_fnt(path, max_alpha, verbose):
                         outside_max = max(outside_max, a)
 
     checked = sum(1 for c in chars.values() if c['width'] > 0 and c['height'] > 0)
-    ok = not edge_fail and outside_count == 0
+    ok = checked > 0 and not edge_fail and outside_count == 0
     print(f'{path}: {"OK" if ok else "FAIL"}  edge: {len(edge_fail)}/{checked} chars fail  '
           f'outside: {outside_count}px (max alpha {outside_max})')
     for cid, desc, worst in edge_fail[:None if verbose else 10]:
@@ -88,4 +88,8 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, IndexError, OSError) as e:
+        print(f'FAIL: {e}', file=sys.stderr)
+        sys.exit(1)

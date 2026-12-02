@@ -943,9 +943,9 @@ void Editor::drawAtlasSettingsSection(bool& refresh)
     nonNegative(tr("左##atlas", "Left##atlas"), &m_config.padding_left);
     nonNegative(tr("右##atlas", "Right##atlas"), &m_config.padding_right);
 
-    refresh |= ImGui::Checkbox(tr("宽高取 2 的 n 次方", "Power-of-two size"), &m_config.is_NPOT);
-    helpMarker("勾选时图集宽高取 2 的 n 次方。对应配置字段 is_NPOT（名字与含义相反，为兼容旧配置保留）。",
-               "Use power-of-two atlas sizes. This is the is_NPOT field (the name is the opposite of its meaning).");
+    refresh |= ImGui::Checkbox(tr("宽高取 2 的 n 次方", "Power-of-two size"), &m_config.power_of_two);
+    helpMarker("勾选时图集宽高取 2 的 n 次方。对应配置字段 power_of_two。",
+               "Use power-of-two atlas sizes. This is the power_of_two field.");
     refresh |= ImGui::InputInt(tr("最大宽度", "Max width"), &m_config.max_width, 256, 1024);
     helpMarker("图集最大宽度（像素）。小于等于 0 时按 2048 处理。", "Maximum atlas width in pixels; 2048 when <= 0.");
 }
@@ -1213,8 +1213,10 @@ void Editor::drawPreviewWindow()
     int cursorX = 0;
     int lineTop = 0;
     int lines = 1;
+    float contentMinX = 0.0f;
+    float contentMinY = std::min(0.0f, (float)m_result.lineHeight);
     float contentW = 0.0f;
-    float contentH = (float)m_result.lineHeight;
+    float contentH = std::max(0.0f, (float)m_result.lineHeight);
     for (uint32_t c : decodeUtf8(m_previewText))
     {
         if (c == '\n')
@@ -1237,11 +1239,15 @@ void Editor::drawPreviewWindow()
         }
         const PreviewGlyph& g = it->second;
         placed.push_back(Placed{ &g, cursorX, lineTop });
+        contentMinX = std::min(contentMinX, (float)std::min(cursorX, cursorX + g.xoffset));
+        contentMinY = std::min(contentMinY, (float)std::min(lineTop, lineTop + g.yoffset));
         contentW = std::max(contentW, (float)std::max(cursorX + g.xoffset + g.width, cursorX + g.xadvance));
         contentH = std::max(contentH, (float)(lineTop + std::max(m_result.lineHeight, g.yoffset + g.height)));
         cursorX += g.xadvance + m_previewSpacingX;
     }
-    contentH = std::max(contentH, (float)(lines * m_result.lineHeight));
+    contentMinY = std::min(contentMinY, (float)(lines * m_result.lineHeight));
+    contentW -= contentMinX;
+    contentH = std::max(contentH, (float)(lines * m_result.lineHeight)) - contentMinY;
 
     const float infoHeight = ImGui::GetTextLineHeightWithSpacing() * (missing.empty() ? 3.0f : 4.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(m_previewBgColor[0], m_previewBgColor[1], m_previewBgColor[2], 1.0f));
@@ -1250,8 +1256,8 @@ void Editor::drawPreviewWindow()
         const float fbScale = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
         const float scale = m_previewScale / fbScale;
         const ImVec2 pad(8.0f, 8.0f);
-        const ImVec2 origin = ImGui::GetCursorScreenPos() + pad;
-        const float lineWidth = std::max(contentW * scale, ImGui::GetContentRegionAvail().x - pad.x * 2.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos() + pad - ImVec2(contentMinX, contentMinY) * scale;
+        const float lineWidth = std::max(contentW * scale, ImGui::GetContentRegionAvail().x - pad.x * 2.0f) + contentMinX * scale;
         ImGui::Dummy(ImVec2(contentW * scale + pad.x * 2.0f, contentH * scale + pad.y * 2.0f));
 
         ImDrawList* dl = ImGui::GetWindowDrawList();

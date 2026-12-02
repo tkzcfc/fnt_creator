@@ -13,7 +13,7 @@
     "padding_right": 0,
     "padding_up": 0,
     "padding_down": 0,
-    "is_NPOT": false,
+    "power_of_two": false,
     "max_width": 2048,
 
     "is_draw_debug": false,

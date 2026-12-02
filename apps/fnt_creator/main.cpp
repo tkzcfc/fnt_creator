@@ -3,7 +3,6 @@
 #include <iostream>
 #include <cstdlib>
 #include <cstring>
-#include <climits>
 #include "FntGen.h"
 #include "Editor.h"
 #include "Utils.h"
@@ -19,7 +18,7 @@ const char* templateConfigStr = R"(
     "spacing_glyph_x": 1,
     "spacing_glyph_y": 1,
 
-    "glyph_padding_xadvance": 10,
+    "glyph_padding_xadvance": 0,
     "glyph_padding_left": 0,
     "glyph_padding_right": 0,
     "glyph_padding_up": 0,
@@ -29,7 +28,7 @@ const char* templateConfigStr = R"(
     "padding_right": 0,
     "padding_up": 0,
     "padding_down": 0,
-    "is_NPOT": false,
+    "power_of_two": false,
     "max_width": 2048,
 
     "is_draw_debug": false,
@@ -77,65 +76,15 @@ const char* templateConfigStr = R"(
 }
 )";
 
-// 改过名的字段，只用于读取旧配置：读到旧名字时转换到新字段。
-// ajson 会跳过未声明的字段，所以已删除的字段出现在旧配置里不影响读取
-struct RenamedConfigFields
-{
-    static constexpr int kUnset = INT_MIN;
-    int line_spacing = kUnset;
-    int line_height_padding_adcance = kUnset;
-};
-AJSON(RenamedConfigFields, line_spacing, line_height_padding_adcance);
-
-static void applyRenamedFields(const RenamedConfigFields& renamed, GenerateConfig& config)
-{
-    if (renamed.line_height_padding_adcance == RenamedConfigFields::kUnset)
-        return;
-
-    if (renamed.line_spacing == RenamedConfigFields::kUnset)
-    {
-        config.line_spacing = renamed.line_height_padding_adcance;
-        std::cerr << "warning: \"line_height_padding_adcance\" has been renamed to \"line_spacing\", please update the config" << std::endl;
-    }
-    else
-    {
-        std::cerr << "warning: both \"line_spacing\" and the old name \"line_height_padding_adcance\" are set, the old one is ignored" << std::endl;
-    }
-}
-
 GenerateConfig readConfig(const std::string& filename)
 {
     GenerateConfig config;
     try
     {
-        auto load = [&](auto& value)
-        {
-            if (filename.empty())
-                ajson::load_from_buff(value, templateConfigStr);
-            else
-                ajson::load_from_file(value, filename.c_str());
-        };
-
-        load(config);
-
-        RenamedConfigFields renamed;
-        load(renamed);
-        applyRenamedFields(renamed, config);
-
-
-        //std::ifstream cfgFile;
-        //cfgFile.open(filename);
-        //if (!cfgFile.is_open())
-        //{
-        //    std::cerr << "open config file failed";
-        //    std::exit(-1);
-        //}
-
-        //std::stringstream buffer;
-        //buffer << cfgFile.rdbuf();
-        //cfgFile.close();
-
-        //printf(">>>>>>>>>>>>>>>>>>>>>>>\n%s\n\n", buffer.str().c_str());
+        if (filename.empty())
+            ajson::load_from_buff(config, templateConfigStr);
+        else
+            ajson::load_from_file(config, filename.c_str());
     }
     catch (const std::exception& e)
     {

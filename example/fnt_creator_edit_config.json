@@ -14,7 +14,7 @@
 	"padding_right": 0,
 	"padding_down": 0,
 	"padding_left": 0,
-	"is_NPOT": 0,
+	"power_of_two": 0,
 	"max_width": 2048,
 	"is_draw_debug": 0,
 	"text_style": {
