@@ -34,6 +34,71 @@ namespace
         return {};
     }
 
+    // 统一使用矢量线条绘制导航图标，不依赖系统字体中的图标字符。
+    void navigationIcon(ImDrawList* dl, ImVec2 center, float size, int index, ImU32 color)
+    {
+        const float r = size * 0.5f;
+        const float stroke = size / 10.0f;
+        const auto point = [&](float x, float y) { return ImVec2(center.x + x * r, center.y + y * r); };
+        const auto line = [&](float x1, float y1, float x2, float y2)
+        {
+            dl->AddLine(point(x1, y1), point(x2, y2), color, stroke);
+        };
+        switch (index)
+        {
+        case 0: // 文字
+            line(-0.8f, -0.8f, 0.8f, -0.8f);
+            line(0, -0.8f, 0, 0.8f);
+            line(-0.4f, 0.8f, 0.4f, 0.8f);
+            break;
+        case 1: // 外观：三层色板
+            for (int i = 0; i < 3; ++i)
+            {
+                const float y = -0.7f + i * 0.7f;
+                dl->AddRectFilled(point(-0.8f, y - 0.15f), point(0.8f - i * 0.35f, y + 0.15f), color, stroke);
+            }
+            break;
+        case 2: // 预设
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 2; ++x)
+                    dl->AddRect(point(-0.85f + x, -0.85f + y), point(-0.15f + x, -0.15f + y), color, stroke, 0, stroke);
+            break;
+        case 3: // 间距
+            line(-0.9f, -0.8f, -0.9f, 0.8f);
+            line(0.9f, -0.8f, 0.9f, 0.8f);
+            line(-0.6f, 0, 0.6f, 0);
+            line(-0.6f, 0, -0.25f, -0.35f);
+            line(-0.6f, 0, -0.25f, 0.35f);
+            line(0.6f, 0, 0.25f, -0.35f);
+            line(0.6f, 0, 0.25f, 0.35f);
+            break;
+        case 4: // 图集
+            dl->AddRect(point(-0.85f, -0.85f), point(0.85f, 0.85f), color, stroke, 0, stroke);
+            line(-0.85f, -0.25f, 0.85f, -0.25f);
+            line(-0.25f, -0.85f, -0.25f, 0.85f);
+            line(0.3f, -0.85f, 0.3f, 0.85f);
+            line(-0.85f, 0.3f, 0.85f, 0.3f);
+            break;
+        case 5: // 导出
+            line(0, -0.9f, 0, 0.35f);
+            line(-0.4f, -0.05f, 0, 0.35f);
+            line(0.4f, -0.05f, 0, 0.35f);
+            line(-0.85f, 0.2f, -0.85f, 0.85f);
+            line(-0.85f, 0.85f, 0.85f, 0.85f);
+            line(0.85f, 0.85f, 0.85f, 0.2f);
+            break;
+        case 6: // 高级：调节器
+            for (int i = 0; i < 3; ++i)
+            {
+                const float y = -0.7f + i * 0.7f;
+                const float x = i == 1 ? 0.35f : -0.3f;
+                line(-0.85f, y, 0.85f, y);
+                dl->AddCircleFilled(point(x, y), size * 0.12f, color, 12);
+            }
+            break;
+        }
+    }
+
     // 分隔条使用稳定 ID，不依赖语言或面板标题。
     float splitter(const char* id, bool vertical, float length)
     {
@@ -149,20 +214,27 @@ void Editor::imguiDraw()
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_MenuBar;
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_MenuBar
+        | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    // 外壳贴合客户区；参数面板、画布内部继续使用各自的内容内边距。
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::Begin("##application", nullptr, flags);
+    ImGui::PopStyleVar(3);
     drawApplicationHeader();
-    ImGui::Spacing();
-    const float bodyHeight = std::max(unit * 10, ImGui::GetContentRegionAvail().y - unit * 2.5f);
-    const float navWidth = unit * 7.8f;
+    const float bodyTop = ImGui::GetCursorPosY();
+    const float statusHeight = unit + 11.0f * scale;
+    const float bodyHeight = std::max(unit * 10, ImGui::GetContentRegionAvail().y - statusHeight);
+    const float navWidth = unit * 8.5f;
     const float maxWidth = std::max(340.0f * scale, ImGui::GetContentRegionAvail().x * 0.40f);
     const float inspectorWidth = std::clamp(m_preferences.inspectorWidth * scale, 340.0f * scale, maxWidth);
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0);
     ImGui::BeginChild("##navigation", ImVec2(navWidth, bodyHeight));
     drawNavigation();
     ImGui::EndChild();
-    ImGui::SameLine(0, gap);
+    ImGui::SameLine(0, 0);
     ImGui::BeginChild("##inspector", ImVec2(inspectorWidth, bodyHeight), true);
     drawSettingsWindow();
     ImGui::EndChild();
@@ -177,6 +249,9 @@ void Editor::imguiDraw()
     ImGui::BeginChild("##workspace", ImVec2(0, bodyHeight));
     drawWorkspace();
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    // EndChild 的默认行间隔不应变成底部空白。
+    ImGui::SetCursorPosY(bodyTop + bodyHeight);
     drawStatusBar();
     drawSaveAsPopup();
     ImGui::End();
@@ -282,42 +357,55 @@ void Editor::drawRenderSelector()
 void Editor::drawNavigation()
 {
     const float unit = ImGui::GetFontSize();
+    const float inset = unit * 0.85f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 windowPos = ImGui::GetWindowPos();
+    const ImVec2 windowSize = ImGui::GetWindowSize();
+    dl->AddLine(ImVec2(windowPos.x + windowSize.x - 1, windowPos.y), ImVec2(windowPos.x + windowSize.x - 1, windowPos.y + windowSize.y),
+        ImGui::GetColorU32(ImGuiCol_Border));
+    ImGui::SetCursorPos(ImVec2(inset, unit * 0.8f));
     ImGui::TextDisabled("%s", tr("编辑", "EDIT"));
     ImGui::Spacing();
-    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, unit * 0.15f));
     const char* zh[] = { "文字与字体", "外观效果", "效果预设", "字距行距", "图集设置", "导出", "高级" };
     const char* en[] = { "Content", "Appearance", "Presets", "Spacing", "Atlas", "Export", "Advanced" };
     for (int i = 0; i < 7; ++i)
     {
         ImGui::PushID(i);
+        ImGui::SetCursorPosX(0);
         const bool active = (int)m_section == i;
-        if (active) ImGui::PushStyleColor(ImGuiCol_Text, accent);
-        if (ImGui::Selectable(tr(zh[i], en[i]), active, 0, ImVec2(0, unit * 2.4f)))
+        const char* label = tr(zh[i], en[i]);
+        if (ImGui::Selectable("##navigation_item", active, 0, ImVec2(windowSize.x, unit * 2.6f)))
             m_section = (Section)i;
-        if (active) ImGui::PopStyleColor();
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        const float centerY = (min.y + max.y) * 0.5f;
+        const ImU32 color = ImGui::GetColorU32(active ? accent : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        if (active)
+            dl->AddRectFilled(ImVec2(min.x, min.y + unit * 0.4f), ImVec2(min.x + unit * 0.2f, max.y - unit * 0.4f), color);
+        navigationIcon(dl, ImVec2(min.x + inset + unit * 0.45f, centerY), unit * 0.9f, i, color);
+        dl->AddText(ImVec2(min.x + inset + unit * 1.5f, centerY - ImGui::GetTextLineHeight() * 0.5f),
+            ImGui::GetColorU32(ImGuiCol_Text), label);
         ImGui::PopID();
         if (i == 4)
         {
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + unit * 0.65f);
+            ImGui::SetCursorPosX(inset);
             ImGui::TextDisabled("%s", tr("输出与工具", "OUTPUT / TOOLS"));
             ImGui::Spacing();
         }
     }
     ImGui::PopStyleVar();
-    if (ImGui::GetContentRegionAvail().y > unit * 6)
-    {
-        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - unit * 5);
-        ImGui::Separator();
-        ImGui::TextDisabled("FNT / PNG");
-        ImGui::TextDisabled("%s", tr("实时预览", "Live preview"));
-    }
 }
 
 void Editor::drawWorkspace()
 {
     const float unit = ImGui::GetFontSize();
+    const float toolbarHeight = ImGui::GetFrameHeight() + unit * 0.6f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(unit * 0.65f, unit * 0.3f));
+    ImGui::BeginChild("##workspace_toolbar", ImVec2(0, toolbarHeight), false,
+        ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
     const char* zh[] = { "双预览", "图集预览", "排版预览" };
     const char* en[] = { "Split preview", "Atlas preview", "Typeset preview" };
     ImGui::AlignTextToFramePadding();
@@ -346,7 +434,8 @@ void Editor::drawWorkspace()
             ImGui::EndCombo();
         }
     }
-    ImGui::Spacing();
+    ImGui::EndChild();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
     const bool split = m_preferences.workspaceView == 0;
     const float available = ImGui::GetContentRegionAvail().y;
     const float minAtlas = unit * 7;
@@ -362,12 +451,14 @@ void Editor::drawWorkspace()
     }
     if (split)
     {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
         const float delta = splitter("##preview_splitter", false, ImGui::GetContentRegionAvail().x);
         if (delta != 0 && available > 0)
         {
             m_preferences.atlasRatio = std::clamp((atlasHeight + delta) / available, 0.25f, 0.75f);
             m_preferencesChanged = true;
         }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
     }
     if (m_preferences.workspaceView != 1)
     {
@@ -379,7 +470,14 @@ void Editor::drawWorkspace()
 
 void Editor::drawStatusBar()
 {
-    ImGui::Separator();
+    const float scale = ImGui::GetFontSize() / 16.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 5.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0);
+    ImGui::BeginChild("##status_bar", ImVec2(0, 0), false,
+        ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar(2);
+    const ImVec2 pos = ImGui::GetWindowPos();
+    ImGui::GetWindowDrawList()->AddLine(pos, ImVec2(pos.x + ImGui::GetWindowWidth(), pos.y), ImGui::GetColorU32(ImGuiCol_Border));
     const bool busy = m_fntRenderBusy || m_needReRender || m_exporting;
     ImGui::TextColored(busy ? ImVec4(0.95f, 0.72f, 0.34f, 1) : accent, "%s",
         busy ? tr("处理中", "Working") : tr("就绪", "Ready"));
@@ -401,4 +499,5 @@ void Editor::drawStatusBar()
         ImGui::TextColored(m_messageError ? ImVec4(1, 0.48f, 0.42f, 1) : ImVec4(0.66f, 0.80f, 0.89f, 1), "%s", m_message.c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", m_message.c_str());
     }
+    ImGui::EndChild();
 }

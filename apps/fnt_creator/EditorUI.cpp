@@ -1,4 +1,4 @@
-// 编辑器界面。字段名和含义以 readme.md 的「配置说明」为准
+﻿// 编辑器界面。字段名和含义以 readme.md 的「配置说明」为准
 
 #include "Editor.h"
 
@@ -423,6 +423,47 @@ void Editor::drawSettingsWindow()
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", tr(zhDesc[section], enDesc[section]));
     ImGui::PopStyleColor();
+    bool refresh = false;
+    bool styleRefresh = false;
+    if (m_section != Section::Export)
+    {
+        ImGui::Spacing();
+        if (ImGui::Button(tr("推荐设置", "Recommended settings")))
+        {
+            RecommendedGroup group = RecommendedGroup::Content;
+            switch (m_section)
+            {
+            case Section::Content: group = RecommendedGroup::Content; break;
+            case Section::Style:
+            case Section::Presets: group = RecommendedGroup::Style; styleRefresh = true; break;
+            case Section::Spacing: group = RecommendedGroup::Spacing; m_previewSpacingX = 0; break;
+            case Section::Atlas: group = RecommendedGroup::Atlas; break;
+            case Section::Advanced: group = RecommendedGroup::Advanced; styleRefresh = true; break;
+            case Section::Export: break;
+            }
+            applyRecommendedSettings(m_config, group, m_showPage);
+            refresh = true;
+            setMessage(tr("已应用当前分组的推荐设置", "Applied recommended settings to this group"), false);
+        }
+        if (ImGui::IsItemHovered())
+        {
+            switch (m_section)
+            {
+            case Section::Content:
+                ImGui::SetTooltip("%s", tr("保留文字、字体和页面，恢复自然比例宽度。", "Keep characters, fonts and pages; use proportional widths.")); break;
+            case Section::Style:
+            case Section::Presets:
+                ImGui::SetTooltip("%s", tr("40px 白色文字、透明底色，无描边和阴影。覆盖本组外观参数。", "40px white text on a transparent background, without outlines or shadows. Replaces appearance settings.")); break;
+            case Section::Spacing:
+                ImGui::SetTooltip("%s", tr("自动容纳描边和阴影，额外字距、行距、下移与预览字距归零。", "Fit outlines and shadows automatically; reset extra spacing, line spacing, vertical shift and preview spacing.")); break;
+            case Section::Atlas:
+                ImGui::SetTooltip("%s", tr("2048px 最大宽度、2 的幂尺寸、1px 格子间隔、零额外留白。", "2048px max width, power-of-two dimensions, 1px cell gaps and no extra padding.")); break;
+            case Section::Advanced:
+                ImGui::SetTooltip("%s", tr("恢复正常混合模式和描边倍数，关闭调试绘制。", "Restore normal blending and outline scale; turn off debug drawing.")); break;
+            case Section::Export: break;
+            }
+        }
+    }
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -430,8 +471,6 @@ void Editor::drawSettingsWindow()
     ImGui::PushID(section);
     ImGui::BeginChild("##section_content", ImVec2(0, 0));
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.51f);
-    bool refresh = false;
-    bool styleRefresh = false;
     switch (m_section)
     {
     case Section::Content:
@@ -841,12 +880,19 @@ void Editor::drawStyleSection(bool& refresh)
 
 void Editor::drawLayoutSection(bool& refresh)
 {
-    refresh |= ImGui::InputInt(tr("行距", "Line spacing"), &m_config.line_spacing);
-    helpMarker("加到 lineHeight 上的像素数，可为负。lineHeight = 用到的所有字体中最大的 ascent + 最大的 descent（向上取整）+ 行距。也可以在 Cocos Label 上设置 lineHeight。",
-               "Pixels added to lineHeight, may be negative. lineHeight = max ascent + max descent of the used fonts + this value.");
-    refresh |= ImGui::InputInt(tr("字距", "Extra advance"), &m_config.glyph_padding_xadvance);
-    helpMarker("每个字的 xadvance 额外增加的像素数（固定字距）。也可以用 Cocos Label 的 spacingX。",
-               "Pixels added to the xadvance of every glyph. Cocos Label.spacingX does the same.");
+    refresh |= ImGui::Checkbox(tr("自动字距（包含特效）", "Auto spacing (include effects)"), &m_config.auto_spacing);
+    helpMarker("在字体原始步进上为描边和阴影的完整范围留距，结果写入 FNT。强发光需要更大的留距。关闭后使用字体原始步进。",
+               "Add room for the full outline and shadow bounds to the original advance, also in the FNT. Strong glows need more room. Disable for the original font advance.");
+    refresh |= ImGui::InputInt(tr("额外字距", "Extra advance"), &m_config.glyph_padding_xadvance);
+    helpMarker("在原始或自动步进上额外增加的像素数。0 表示没有额外字距，Cocos Label.spacingX 建议保持 0。",
+               "Pixels added to the original or automatic advance. 0 means no extra spacing. Keep Cocos Label.spacingX at 0 to match.");
+    ImGui::Spacing();
+    refresh |= ImGui::Checkbox(tr("自动行高（包含特效）", "Auto line height (include effects)"), &m_config.auto_line_height);
+    helpMarker("按所有页面的字体、描边和阴影计算统一的基线与行高，避免上下行特效相互覆盖。关闭后只使用字体的 ascent/descent。",
+               "Compute a shared baseline and line height from all fonts, outlines and shadows to keep effects on adjacent lines apart. Disable for font ascent/descent only.");
+    refresh |= ImGui::InputInt(tr("额外行距", "Extra line spacing"), &m_config.line_spacing);
+    helpMarker("加到自动或字体行高上的像素数，可为负。Cocos 中手动设置 lineHeight 会覆盖导出的行高。",
+               "Pixels added to the automatic or font line height, may be negative. Setting lineHeight in Cocos overrides the exported value.");
     refresh |= ImGui::InputInt(tr("整体下移", "Move down"), &m_config.glyph_padding_yadvance);
     helpMarker("每个字整体下移的像素数（加到 yoffset 上），可为负。",
                "Pixels added to the yoffset of every glyph, may be negative.");
@@ -1122,6 +1168,21 @@ void Editor::drawPreviewWindow()
     ImGui::TextUnformatted(tr("排版预览", "TYPESET PREVIEW"));
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("按 Cocos 字形度量排版", "Cocos glyph metrics"));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("推荐设置##preview", "Recommended##preview")))
+    {
+        m_previewSpacingX = 0;
+        m_previewScale = 1.0f;
+        m_previewShowBaseline = true;
+        m_previewShowLineHeight = true;
+        m_previewShowBoxes = false;
+        m_previewBgColor[0] = 0.075f;
+        m_previewBgColor[1] = 0.09f;
+        m_previewBgColor[2] = 0.12f;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr("恢复预览字距 0、缩放 1:1、画布背景和辅助线。导出排版请使用左侧「字距与行距」的推荐设置。",
+            "Reset preview spacing, 1:1 scale, canvas and guides. Use the spacing group's recommendation to change exported layout."));
     ImGui::Separator();
     ensureGlyphs(m_previewText);
     ImGui::InputTextMultiline("##preview_text", &m_previewText, ImVec2(-FLT_MIN, fontSize * 2.8f));

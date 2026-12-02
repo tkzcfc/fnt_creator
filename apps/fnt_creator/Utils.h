@@ -7,6 +7,12 @@ std::string stringFormat(const char* format, ...);
 // 不区分大小写判断 str 是否以 suffix 结尾
 bool endsWithIgnoreCase(const std::string& str, const std::string& suffix);
 
+enum class RecommendedGroup { Content, Style, Spacing, Atlas, Advanced };
+
+// 新项目与各分组按钮共用同一套推荐参数。文字、字体及文件路径不受分组推荐影响。
+GenerateConfig makeRecommendedConfig();
+void applyRecommendedSettings(GenerateConfig& config, RecommendedGroup group, int pageIndex = 0);
+
 int nextPOT(int x);
 
 std::string getBasename(const std::string& path);

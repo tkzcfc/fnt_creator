@@ -89,6 +89,71 @@ void normalizeConfig(GenerateConfig& config)
     normalizeTextStyle(config.text_style);
 }
 
+void applyRecommendedSettings(GenerateConfig& config, RecommendedGroup group, int pageIndex)
+{
+    const GenerateConfig defaults;
+    switch (group)
+    {
+    case RecommendedGroup::Content:
+        if (pageIndex >= 0 && pageIndex < (int)config.pages.size())
+            config.pages[pageIndex].fixed_width_alignment = false;
+        break;
+    case RecommendedGroup::Style:
+        config.text_style = TextStyle{};
+        config.text_style.font_size = 40;
+        config.text_style.color = "#FFFFFFFF";
+        config.text_style.background_color = "#00000000";
+        break;
+    case RecommendedGroup::Spacing:
+        config.auto_spacing = true;
+        config.auto_line_height = true;
+        config.glyph_padding_xadvance = 0;
+        config.glyph_padding_yadvance = 0;
+        config.line_spacing = 0;
+        break;
+    case RecommendedGroup::Atlas:
+        config.spacing_glyph_x = defaults.spacing_glyph_x;
+        config.spacing_glyph_y = defaults.spacing_glyph_y;
+        config.glyph_padding_up = config.glyph_padding_down = 0;
+        config.glyph_padding_left = config.glyph_padding_right = 0;
+        config.padding_up = config.padding_down = 0;
+        config.padding_left = config.padding_right = 0;
+        config.power_of_two = true;
+        config.max_width = 2048;
+        break;
+    case RecommendedGroup::Advanced:
+        config.text_style.outline_thickness_render_scale = 2.0f;
+        config.text_style.blend_mode.clear();
+        config.text_style.outline_blend_mode.clear();
+        for (auto& shadow : config.text_style.shadows)
+            shadow.blend_mode.clear();
+        for (auto& shadow : config.text_style.outline_shadows)
+            shadow.blend_mode.clear();
+        config.is_draw_debug = false;
+        config.is_debug_draw_glyph_all_area = defaults.is_debug_draw_glyph_all_area;
+        config.is_debug_draw_glyph_outline_thickness_area = defaults.is_debug_draw_glyph_outline_thickness_area;
+        config.is_debug_draw_glyph_raw_area = defaults.is_debug_draw_glyph_raw_area;
+        config.is_debug_draw_glyph_real_area = defaults.is_debug_draw_glyph_real_area;
+        config.color_debug_draw_glyph_all_area = defaults.color_debug_draw_glyph_all_area;
+        config.color_debug_draw_glyph_outline_thickness_area = defaults.color_debug_draw_glyph_outline_thickness_area;
+        config.color_debug_draw_glyph_raw_area = defaults.color_debug_draw_glyph_raw_area;
+        config.color_debug_draw_glyph_real_area = defaults.color_debug_draw_glyph_real_area;
+        break;
+    }
+}
+
+GenerateConfig makeRecommendedConfig()
+{
+    GenerateConfig config;
+    config.output_file = "out.fnt";
+    config.pages.emplace_back();
+    config.pages.front().text = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=.,!? ";
+    for (auto group : { RecommendedGroup::Content, RecommendedGroup::Style,
+                       RecommendedGroup::Spacing, RecommendedGroup::Atlas, RecommendedGroup::Advanced })
+        applyRecommendedSettings(config, group);
+    return config;
+}
+
 int getMinWidth(const FntPage& page, const GenerateConfig& config)
 {
     int width = 0;

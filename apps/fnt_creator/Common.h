@@ -168,6 +168,8 @@ struct GenerateConfig
         use_gpu = true;
         spacing_glyph_x = 1;
         spacing_glyph_y = 1;
+        auto_spacing = false;
+        auto_line_height = false;
         line_spacing = 0;
         glyph_padding_xadvance = 0;
         glyph_padding_yadvance = 0;
@@ -202,6 +204,10 @@ struct GenerateConfig
     int spacing_glyph_x;
     // 图集中相邻两行格子之间的纵向间隔（像素）
     int spacing_glyph_y;
+
+    // 自动留距：把描边、阴影的外扩范围计入步进和全局行高度。旧配置缺省关闭。
+    bool auto_spacing;
+    bool auto_line_height;
 
     // 行距：加到 lineHeight 上的像素数，可为负
     int line_spacing;
@@ -254,6 +260,8 @@ AJSON(GenerateConfig,
     output_file,
     spacing_glyph_x,
     spacing_glyph_y,
+    auto_spacing,
+    auto_line_height,
     line_spacing,
     glyph_padding_xadvance,
     glyph_padding_yadvance,

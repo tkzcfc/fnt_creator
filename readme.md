@@ -10,10 +10,13 @@
 
 ## 编辑模式
 
-- 工作区采用固定布局：顶部为「文件 / 视图 / 设置」菜单；左侧导航分为文字与字体、外观效果、效果预设、字距行距、图集设置、导出和高级设置；底部显示实际渲染设备、图集尺寸、字形数和耗时。
+- 工作区贴合窗口边缘，导航和状态栏不留外层空白；左侧采用图标与文字对齐、上下居中的导航项，并用高亮条标识当前模块。顶部为「文件 / 视图 / 设置」菜单；左侧导航分为文字与字体、外观效果、效果预设、字距行距、图集设置、导出和高级设置；底部显示实际渲染设备、图集尺寸、字形数和耗时。
 - 在顶部「视图」菜单可切换「双预览 / 仅图集 / 仅排版」。拖动参数面板右侧或两个预览之间的分隔条可调整大小。图集支持滚轮缩放、拖动平移、双击适应和 1:1 显示；排版中的辅助线可在「视图 → 排版辅助线」中调整。「背景…」支持修改字形底色及透明度，也可「一键透明」去掉矩形底色；字形底色会同步到图集和导出。画布背景色只影响预览，新项目默认使用透明字形底色。
 - 「设置 → 语言」支持简体中文和 English，即时切换。语言、面板宽度和预览布局独立保存在系统用户配置目录（Windows：`%APPDATA%/FntCreator/editor.json`，macOS：`~/Library/Application Support/FntCreator/editor.json`，Linux：`$XDG_CONFIG_HOME/fnt_creator/editor.json` 或 `~/.config/fnt_creator/editor.json`）。
 - 「设置 → 渲染设备」可手动选择 CPU 或 GPU / OpenGL，同时作用于预览和导出，保存项目时写入 `use_gpu`。GPU 不可用时禁用 GPU 选项；已有项目选择了 GPU 时保留设置并自动使用 CPU。图集超出 GPU 尺寸限制也会回退到 CPU，底部会显示实际使用的设备。
+
+- 各参数分组提供「推荐设置」按钮，可覆盖手动调整：文字与字体恢复自然比例宽度；外观 / 预设恢复 40px 白色文字、透明底色、无描边阴影；字距行距开启按效果自动留距并清零额外偏移；图集恢复 2048px 最大宽度、2 的幂尺寸、1px 格子间隔、零额外留白；高级恢复正常混合模式、描边倍数 2 并关闭调试。按钮保留文字内容、字体列表和文件路径。新项目使用同一套推荐值。
+- 排版预览中的「推荐设置」只恢复预览字距 0、缩放 1:1、画布色和辅助线。影响导出的推荐排版请在「字距与行距」分组应用；旧项目保持已有参数，点击该组推荐按钮即可启用自动留距。
 
 - 「保存」（Ctrl / Cmd + S）写回打开的配置文件（会重新排版成标准 JSON，不认识的字段会被去掉），「另存为」（Ctrl / Cmd + Shift + S）可以填写新路径。
 - 「文件 → 导出 FNT + PNG」或导出模块中的「导出 FNT + PNG」生成所有页的 fnt 和 png。编辑器里 `output_file` 是相对路径时，相对于配置文件所在目录。
@@ -29,9 +32,9 @@
 ### 在 Cocos 中使用
 
 - Cocos 只支持单 page 的 fnt。多语言的字要放在同一个 page 里，在这个 page 的 `fonts` 里按顺序列出各语言的字体。生成多个 page 时会打印警告。
-- 字距用 Label 的 `spacingX`。fnt `info` 行里的 `spacing` 固定写 `0,0`，Cocos 不读它。
+- 推荐保持 Label 的 `spacingX = 0`，使用导出 FNT 的 `xadvance`；需要额外字距时可调整配置里的 `glyph_padding_xadvance`，或在 Label 上设置 `spacingX`。fnt `info` 行里的 `spacing` 固定写 `0,0`，Cocos 不读它。
 - 行距用 `line_spacing`，或者在 Label 上设置 `lineHeight`（会覆盖 fnt 里的 lineHeight）。
-- 描边、阴影、发光的范围会自动计算，图集里每个字的格子都能完整放下，不需要再用 `glyph_padding_*` 防止截断。这些效果不改变字的位置和步进，在屏幕上的位置和不加效果时一致。
+- 描边、阴影、发光的范围会自动计算，图集里每个字的格子都能完整放下，不需要再用 `glyph_padding_*` 防止截断。开启 `auto_spacing` / `auto_line_height` 后，效果的外扩范围会分别计入字形步进 / 全局行高，防止相邻字与上下行的特效互相覆盖，预览与导出一致。关闭时保持字体原始度量，粗描边和强发光可能重叠；字距为 0 表示没有额外字距，并不表示按图集格子的宽度前进。自动留距使用完整特效范围，强发光会产生较大的间距，可关闭自动并手动微调。
 
 ### 顶层字段
 
@@ -39,7 +42,9 @@
 | --- | --- | --- |
 | `output_file` | 无（必填） | 输出的 fnt 路径，同名生成 png，例如 `out.fnt` 生成 `out.fnt` 和 `out.png`。相对路径相对于当前工作目录 |
 | `use_gpu` | `true` | 有 OpenGL 时用 GPU 渲染，否则用 CPU 渲染 |
-| `line_spacing` | `0` | 加到 lineHeight 上的像素数，可为负。lineHeight = 本次用到的所有字体中最大的 ascent + 最大的 descent（向上取整）+ `line_spacing` |
+| `auto_spacing` | `false`（新项目 `true`） | 保留字体自然留白，为描边和阴影外扩增加 xadvance 并调整 xoffset。空格保留原始步进；不受图集格子间隔和额外留白影响 |
+| `auto_line_height` | `false`（新项目 `true`） | 根据所有页面的字体度量和特效范围计算统一 base、lineHeight。旧配置不含此字段时保持原有行高 |
+| `line_spacing` | `0` | 加到自动或原始字体 lineHeight 上的像素数，可为负。关闭自动时使用所有字体的最大 ascent + 最大 descent（向上取整） |
 | `glyph_padding_xadvance` | `0` | 每个字的 xadvance 额外增加的像素数（相当于固定字距，也可以用 Label.spacingX） |
 | `glyph_padding_yadvance` | `0` | 每个字整体下移的像素数（加到 yoffset 上），可为负 |
 | `glyph_padding_up` / `down` / `left` / `right` | `0` | 每个字的格子四周的额外留白。只扩大图集里的格子，同时从 xoffset/yoffset 中扣除，字在屏幕上的位置不变 |
@@ -108,9 +113,10 @@
 
 ## 生成结果检查
 
-测试自然字距时，配置中的 `glyph_padding_xadvance` 和 Label / 排版预览的 `spacingX` 都应设为 0。全角标点使用字体本身的 advance，墨迹之间的空隙不等于额外字距。
+测试自然字距时，先关闭 `auto_spacing` 和 `auto_line_height`，并把配置中的 `glyph_padding_xadvance` 和 Label / 排版预览的 `spacingX` 都设为 0。全角标点使用字体本身的 advance，墨迹之间的空隙不等于额外字距。
 
 - `python3 tools/check_glyph_edges.py output.fnt` 检查字格是否越界、最外圈及格子外的 alpha（要求透明背景），同时校验页号和字符计数，拒绝空结果。
+- `python3 tools/test_font_spacing.py build/Bin/Release/fnt_creator` 使用实际生成器导出 FNT / PNG，验证自动留距、上下行效果范围、手动微调、空格、等宽与旧配置兼容性（需配置可执行文件运行时依赖）。
 - 用 `cmake -S . -B build -DFNT_CREATOR_BUILD_TESTS=ON` 启用 Unicode 回归测试，构建后运行 `ctest --test-dir build --output-on-failure`。测试不需要窗口，覆盖 Emoji 粘贴、复制、剪切、撤销、删除、UTF-16 输入、长文本、预览框和 JSON 保存重开；字体回退像素检查使用本机已安装的字体。
 - `python3 tools/cocos_layout_sim.py a.fnt "HelloWorld中文测试，你好。世界！" --compare b.fnt --spacing-x 0 --color FFFFFF --max-diff 1` 比较白色字形本体。缺字、筛选后没有可见字形、结果长度或字符顺序不一致都会失败；也检查光标位置、base 和 lineHeight。镂空字或非白色文字应调整颜色和 alpha 筛选条件。
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_layout_tools.py` 运行检查工具的反例回归测试。测试数据创建在临时目录。

@@ -10,79 +10,13 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
-const char* templateConfigStr = R"(
-{
-    "use_gpu": true,
-    "output_file": "out.fnt",
-
-    "spacing_glyph_x": 1,
-    "spacing_glyph_y": 1,
-
-    "glyph_padding_xadvance": 0,
-    "glyph_padding_left": 0,
-    "glyph_padding_right": 0,
-    "glyph_padding_up": 0,
-    "glyph_padding_down": 0,
-
-    "padding_left": 0,
-    "padding_right": 0,
-    "padding_up": 0,
-    "padding_down": 0,
-    "power_of_two": false,
-    "max_width": 2048,
-
-    "is_draw_debug": false,
-
-    "text_style": {
-        "font_size": 40,
-        "color": "#FFFFFFFF",
-        "background_color": "#00000000",
-        "is_italic": false,
-        "outline_thickness": 5,
-        "outline_thickness_render_scale": 2,
-        "outline_color": "#ffffffff",
-        "outline_effect": {
-            "effect_type": "linear_gradient",
-            "linear_gradient": {
-                "begin": {"x":0, "y": 1},
-                "end": {"x": 1, "y": 1},
-                "colors": ["#741DE7FF", "#E44D1FFF", "#F21A14FF"],
-                "pos": []
-            }
-        },
-        "outline_shadows": [
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 5,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 10,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 15,"color": "#FF00FFFF" },
-
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 5,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 10,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 15,"color": "#FF00FFFF" },
-
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 5,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 10,"color": "#FF00FFFF" },
-            { "offsetx": 0 , "offsety": 0 , "blur_radius": 15,"color": "#FF00FFFF" }
-        ]
-    },
-
-    "pages": [
-        {
-            "fixed_width_alignment": false,
-            "text": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=  ",
-            "fonts": [
-            ]
-        }
-    ]
-}
-)";
-
 GenerateConfig readConfig(const std::string& filename)
 {
     GenerateConfig config;
     try
     {
         if (filename.empty())
-            ajson::load_from_buff(config, templateConfigStr);
+            config = makeRecommendedConfig();
         else
             ajson::load_from_file(config, filename.c_str());
     }

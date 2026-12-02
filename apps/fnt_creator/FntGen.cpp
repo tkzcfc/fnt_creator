@@ -272,27 +272,30 @@ void FntGen::matchFont(const GenerateConfig& config)
 
 void FntGen::computeLineMetrics(const GenerateConfig& config)
 {
-    // Cocos 纵向排版：行顶 = 光标 y，字的顶部 = 行顶 + yoffset，换行时光标下移 lineHeight。
-    // 为了让来自不同字体的字共用一条基线，ascent/descent 取本次用到的所有字体
-    // （配置里的字体和系统回退字体）在当前字号下的最大值：
-    //   base       = ceil(ascent)                                         行顶到基线的距离
-    //   lineHeight = ceil(ascent + descent) + line_spacing
-    // 描边、阴影和 glyph_padding_* 只影响图集里每一格的大小，不影响 base 和 lineHeight。
+    // 所有页共用同一基线；预览与导出都在此计算全部字形的边界与行度量。
+    // 手动模式使用字体 ascent/descent；推荐模式还容纳描边、阴影完整范围。
     SkScalar maxAscent = 0;
     SkScalar maxDescent = 0;
+    const GlyphPaints paints = createGlyphPaints(config.text_style);
     std::set<uint32_t> visitedTypefaces;
     for (auto& page : m_fntInfo.pages)
     {
         for (auto& glyphInfo : page.glyphs)
         {
             SkTypeface* typeface = glyphInfo.font.getTypeface();
-            if (!typeface || !visitedTypefaces.insert(typeface->uniqueID()).second)
-                continue;
-
-            SkFontMetrics metrics;
-            glyphInfo.font.getMetrics(&metrics);
-            maxAscent = std::max(maxAscent, -metrics.fAscent);
-            maxDescent = std::max(maxDescent, metrics.fDescent);
+            if (typeface && visitedTypefaces.insert(typeface->uniqueID()).second)
+            {
+                SkFontMetrics metrics;
+                glyphInfo.font.getMetrics(&metrics);
+                maxAscent = std::max(maxAscent, -metrics.fAscent);
+                maxDescent = std::max(maxDescent, metrics.fDescent);
+            }
+            computeGlyphLayerBounds(glyphInfo, paints);
+            if (config.auto_line_height && !glyphInfo.effectBounds.isEmpty())
+            {
+                maxAscent = std::max(maxAscent, std::ceil(-glyphInfo.effectBounds.fTop));
+                maxDescent = std::max(maxDescent, std::ceil(glyphInfo.effectBounds.fBottom));
+            }
         }
     }
 
@@ -330,11 +333,9 @@ bool FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
 
     // 每个字的包围盒都以「基线上的笔起点」为原点，x 向右、y 向下。
     // 包围盒 = 字形 ∪ 描边 ∪ 所有阴影的范围（外扩抗锯齿余量后取整），glyph_padding_* 只是额外留白
-    const GlyphPaints paints = createGlyphPaints(config.text_style);
     int maxContentWidth = 0;
     for (auto& glyphInfo : page.glyphs)
     {
-        computeGlyphLayerBounds(glyphInfo, paints);
         maxContentWidth = std::max(maxContentWidth, glyphInfo.contentBox.width());
     }
 
@@ -360,13 +361,22 @@ bool FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
         box.fBottom = std::max(box.fBottom, box.fTop);
         glyphInfo.box = box;
 
-        // padding、描边和阴影只扩大图集中的格子，同时从 xoffset/yoffset 中扣掉，字在屏幕上的位置不变
+        // 先按原始基线设置字格偏移；自动留距在此基础上增加屏幕上的效果留白。
         glyphInfo.width = box.width();
         glyphInfo.height = box.height();
         glyphInfo.xoffset = box.fLeft;
         // glyph_padding_yadvance 为手动下移量（默认 0）
         glyphInfo.yoffset = m_fntInfo.base + box.fTop + config.glyph_padding_yadvance;
         glyphInfo.xadvance = (int)std::lround(glyphInfo.advance) + config.glyph_padding_xadvance;
+        if (config.auto_spacing && !glyphInfo.effectBounds.isEmpty())
+        {
+            // 保留原字体的左右留白，并为各字的效果外扩增加步进。
+            // xoffset 同时右移左侧留距，避免后一个字的阴影盖住前一个字。
+            const int left = (int)std::ceil(std::max(0.0f, glyphInfo.glyphBounds.fLeft - glyphInfo.effectBounds.fLeft));
+            const int right = (int)std::ceil(std::max(0.0f, glyphInfo.effectBounds.fRight - glyphInfo.glyphBounds.fRight));
+            glyphInfo.xoffset += left;
+            glyphInfo.xadvance += left + right;
+        }
     }
 
     if (page.fixed_width_alignment)
