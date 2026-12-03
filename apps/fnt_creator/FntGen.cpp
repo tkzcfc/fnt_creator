@@ -14,6 +14,7 @@
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -214,7 +215,12 @@ std::string FntGen::makeMatchKey(const GenerateConfig& config, const std::filesy
             if (std::filesystem::is_regular_file(path, ec))
             {
                 const auto time = std::filesystem::last_write_time(path, ec);
-                if (!ec) append(std::to_string(time.time_since_epoch().count()));
+                if (!ec)
+                {
+                    // libc++ file clocks can use a wider rep than std::to_string supports.
+                    const auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch());
+                    append(std::to_string(ticks.count()));
+                }
                 const auto size = std::filesystem::file_size(path, ec);
                 if (!ec) append(std::to_string(size));
             }
