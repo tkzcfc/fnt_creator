@@ -5,6 +5,7 @@
 #include <include/core/SkPaint.h>
 #include <include/core/SkTypeface.h>
 #include <include/core/SkFont.h>
+#include <include/core/SkPath.h>
 #include <include/codec/SkCodec.h>
 #include <include/core/SkStream.h>
 #include <include/core/SkFontMetrics.h>
@@ -186,6 +187,9 @@ struct GenerateConfig
         spacing_glyph_y = 1;
         auto_spacing = false;
         auto_line_height = false;
+        // Keep the pre-feature rendering behavior for older projects.
+        mapping_effect_scope = "legacy";
+        mapping_text_spacing = 0;
         line_spacing = 0;
         glyph_padding_xadvance = 0;
         glyph_padding_yadvance = 0;
@@ -228,6 +232,12 @@ struct GenerateConfig
     // 自动留距：把描边、阴影的外扩范围计入步进和全局行高度。旧配置缺省关闭。
     bool auto_spacing;
     bool auto_line_height;
+
+    // How effects are composed across the replacement text of one character mapping.
+    // legacy preserves the prior per-scalar silhouette with phrase-wide gradients.
+    std::string mapping_effect_scope;
+    // Pixels inserted between rendered scalars in non-empty mapping replacement text.
+    int mapping_text_spacing;
 
     // 行距：加到 lineHeight 上的像素数，可为负
     int line_spacing;
@@ -287,6 +297,8 @@ AJSON(GenerateConfig,
     spacing_glyph_y,
     auto_spacing,
     auto_line_height,
+    mapping_effect_scope,
+    mapping_text_spacing,
     line_spacing,
     glyph_padding_xadvance,
     glyph_padding_yadvance,
@@ -332,6 +344,9 @@ struct GlyphInfo
     char32_t codepoint = 0;
     SkFont font;
     std::vector<GlyphRun> runs;
+    // In phrase mode, the union of the mapped run contours; remains one source glyph.
+    SkPath phrasePath;
+    bool phrasePathValid = false;
 
     // 以下坐标都以「基线上的笔起点」为原点，x 向右、y 向下（基线以上 y < 0）
 

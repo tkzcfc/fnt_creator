@@ -1224,6 +1224,35 @@ void Editor::drawFontSection(bool& refresh)
 
 void Editor::drawLayoutSection(bool& refresh)
 {
+    const char* effectScope = m_config.mapping_effect_scope == "per_character"
+        ? tr("每个替换字符", "Each replacement character")
+        : (m_config.mapping_effect_scope == "whole_phrase"
+            ? tr("整段映射文本", "Whole mapped phrase")
+            : tr("兼容旧效果", "Legacy compatible"));
+    if (ImGui::BeginCombo(tr("字符映射效果范围", "Character mapping effect scope"), effectScope))
+    {
+        const char* scopes[] = { "legacy", "per_character", "whole_phrase" };
+        const char* zh[] = { "兼容旧效果", "每个替换字符", "整段映射文本" };
+        const char* en[] = { "Legacy compatible", "Each replacement character", "Whole mapped phrase" };
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool selected = m_config.mapping_effect_scope == scopes[i];
+            if (ImGui::Selectable(tr(zh[i], en[i]), selected))
+            {
+                m_config.mapping_effect_scope = scopes[i];
+                refresh = true;
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    helpMarker("兼容旧效果保留原来的描边轮廓和整段渐变。按每个替换字符会分别应用轮廓、渐变和阴影；整段映射文本会先合并字形轮廓，再统一应用效果，仍作为一个源字符写入 FNT。没有可用矢量轮廓的字形（如彩色位图字形）会退回兼容旧效果。",
+        "Legacy mode preserves the former per-character silhouettes and phrase-wide gradients. Per-character mode applies outlines, gradients and shadows separately. Whole phrase unions the mapped glyph silhouettes before applying effects, while keeping one source glyph in the FNT. Glyphs without usable vector outlines, such as color bitmap glyphs, fall back to legacy rendering.");
+    refresh |= ImGui::InputInt(tr("映射字符间距", "Mapped character spacing"), &m_config.mapping_text_spacing, 1, 5);
+    if (m_config.mapping_text_spacing < -1000) m_config.mapping_text_spacing = -1000;
+    if (m_config.mapping_text_spacing > 1000) m_config.mapping_text_spacing = 1000;
+    helpMarker("仅作用于非空字符映射替换文本中相邻字符之间的间隔，单位为像素；负值会使字符重叠。",
+        "Pixels inserted between adjacent characters in non-empty mapping replacement text. Negative values make characters overlap.");
     refresh |= ImGui::Checkbox(tr("自动字距（包含特效）", "Auto spacing (include effects)"), &m_config.auto_spacing);
     helpMarker("在字体原始步进上为描边和阴影的完整范围留距，结果写入 FNT。强发光需要更大的留距。关闭后使用字体原始步进。",
                "Add room for the full outline and shadow bounds to the original advance, also in the FNT. Strong glows need more room. Disable for the original font advance.");

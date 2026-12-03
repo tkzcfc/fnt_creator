@@ -747,7 +747,103 @@ bool Editor::saveConfigTo(const fs::path& path)
         refreshPresets();
         requestRender();
     }
+    if (m_openAfterSave)
+    {
+        m_openAfterSave = false;
+        openPendingConfig();
+    }
     return true;
+}
+
+void Editor::requestOpenConfig(const fs::path& path)
+{
+    if (path.empty())
+        return;
+
+    std::error_code ec;
+    fs::path target = path;
+    if (target.is_relative())
+        target = configDir() / target;
+    target = fs::absolute(target, ec).lexically_normal();
+    if (ec)
+    {
+        setMessage(stringFormat(tr("打开失败：无法解析路径 %s", "Open failed: cannot resolve path %s"), pathToUtf8(path).c_str()), true);
+        return;
+    }
+
+    m_pendingOpenConfigPath = std::move(target);
+    if (m_dirty)
+    {
+        m_confirmOpenConfig = true;
+        return;
+    }
+    openPendingConfig();
+}
+
+bool Editor::loadConfigFrom(const fs::path& path)
+{
+    GenerateConfig loaded;
+    std::string error;
+    if (!loadJson(path, loaded, &error))
+    {
+        setMessage(stringFormat(tr("打开失败：%s（%s）", "Open failed: %s (%s)"), pathToUtf8(path).c_str(), error.c_str()), true);
+        return false;
+    }
+    if (loaded.schema_version != CURRENT_CONFIG_SCHEMA_VERSION)
+    {
+        setMessage(stringFormat(tr("打开失败：不支持的 schema_version %d（需要 %d）", "Open failed: unsupported schema_version %d (expected %d)"),
+            loaded.schema_version, CURRENT_CONFIG_SCHEMA_VERSION), true);
+        return false;
+    }
+
+    normalizeConfig(loaded);
+    m_config = std::move(loaded);
+    std::error_code ec;
+    m_configPath = fs::absolute(path, ec).lexically_normal();
+    if (ec)
+        m_configPath = path.lexically_normal();
+    m_dirty = false;
+    m_showPage = 0;
+    m_previewSelected = -1;
+    m_previewSelectedId = 0;
+    m_currentPreset = -1;
+    m_styleBeforePreset.reset();
+    m_presetOverwritePending = false;
+    m_effectComposer.beforeApply.reset();
+    m_effectComposer.draft = effectComposerFromStyle(m_config.text_style);
+    m_atlasNeedFit = true;
+    m_atlasZoom = 1.0f;
+    m_atlasPan = ImVec2(0.0f, 0.0f);
+    m_result = RenderResult();
+    m_texture = std::make_unique<Texture>();
+    m_textFileDrafts.clear();
+    m_newCharsInput.clear();
+    m_newCharsError.clear();
+    clearFontTools();
+    clearAdditionalTools();
+    for (const auto& page : m_config.pages)
+    {
+        ensureGlyphs(page.text);
+        ensureGlyphs(page.text_file);
+        for (const auto& mapping : page.character_mappings)
+        {
+            ensureGlyphs(mapping.character);
+            ensureGlyphs(mapping.text);
+        }
+    }
+    refreshPresets();
+    requestRender();
+    setMessage(stringFormat(tr("已打开配置：%s", "Opened config: %s"), pathToUtf8(m_configPath).c_str()), false);
+    return true;
+}
+
+void Editor::openPendingConfig()
+{
+    if (m_pendingOpenConfigPath.empty())
+        return;
+    const fs::path target = std::move(m_pendingOpenConfigPath);
+    m_pendingOpenConfigPath.clear();
+    loadConfigFrom(target);
 }
 
 void Editor::startExport()
@@ -1055,6 +1151,17 @@ void Editor::saveCurrentAsPreset(bool overwrite)
 
 void Editor::onDropFiles(int count, const char** paths)
 {
+    // A dropped project takes precedence over font/text imports in the same drop.
+    for (int i = 0; i < count; ++i)
+    {
+        const std::string path = paths[i];
+        if (endsWithIgnoreCase(path, ".json"))
+        {
+            requestOpenConfig(pathFromUtf8(path));
+            return;
+        }
+    }
+
     if (m_config.pages.empty())
         m_config.pages.push_back(PageConfig());
     m_showPage = std::clamp(m_showPage, 0, (int)m_config.pages.size() - 1);

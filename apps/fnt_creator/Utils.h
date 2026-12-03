@@ -52,7 +52,7 @@ struct GlyphPaints
 GlyphPaints createGlyphPaints(const TextStyle& style);
 
 // 计算字的各图层包围盒：glyphBounds、outlineBounds、effectBounds、contentBox
-void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints);
+void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints, bool groupRuns = false);
 
 SkFontStyle getFontStyle(bool isBold, bool isItalic);
 

@@ -34,7 +34,8 @@ namespace font_resolver
         std::vector<Face> configuredFonts(const std::vector<std::string>& sources);
         Face resolve(char32_t codepoint, const std::vector<Face>& fonts);
         // Always fills all runs. False means at least one run has no typeface.
-        bool resolveGlyph(const PageConfig& page, char32_t sourceCodepoint, float fontSize, GlyphInfo& output);
+        bool resolveGlyph(const PageConfig& page, char32_t sourceCodepoint, float fontSize, GlyphInfo& output,
+            int mappingCharacterSpacing = 0);
         const std::vector<std::string>& errors() const { return m_errors; }
     private:
         std::filesystem::path m_baseDir;

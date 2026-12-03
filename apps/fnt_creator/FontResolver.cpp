@@ -305,7 +305,8 @@ namespace font_resolver
         return result;
     }
 
-    bool Resolver::resolveGlyph(const PageConfig& page, char32_t sourceCodepoint, float fontSize, GlyphInfo& output)
+    bool Resolver::resolveGlyph(const PageConfig& page, char32_t sourceCodepoint, float fontSize, GlyphInfo& output,
+        int mappingCharacterSpacing)
     {
         output = {};
         output.codepoint = sourceCodepoint;
@@ -313,9 +314,13 @@ namespace font_resolver
         if (const auto* mapping = mappingFor(page, sourceCodepoint)) sources = mapping->fonts;
         sources.insert(sources.end(), page.fonts.begin(), page.fonts.end());
         const auto fonts = configuredFonts(sources);
+        const auto* mapping = mappingFor(page, sourceCodepoint);
+        const bool addMappingSpacing = mapping && !mapping->text.empty();
+        const auto rendered = decodeUtf8(renderTextFor(page, sourceCodepoint));
         bool complete = true;
-        for (auto cp : decodeUtf8(renderTextFor(page, sourceCodepoint)))
+        for (size_t index = 0; index < rendered.size(); ++index)
         {
+            const auto cp = rendered[index];
             const auto face = resolve(cp, fonts);
             GlyphRun run;
             run.codepoint = cp;
@@ -342,6 +347,8 @@ namespace font_resolver
                 // Null typeface is an explicit missing marker, never a default face.
             }
             output.advance += run.advance;
+            if (addMappingSpacing && index + 1 < rendered.size())
+                output.advance += mappingCharacterSpacing;
             output.runs.push_back(std::move(run));
         }
         return complete;

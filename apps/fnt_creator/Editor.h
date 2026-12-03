@@ -87,6 +87,9 @@ private:
 	// 相对路径的 output_file 相对于配置文件所在目录
 	std::filesystem::path resolveOutputPath() const;
 	bool saveConfigTo(const std::filesystem::path& path);
+	void requestOpenConfig(const std::filesystem::path& path);
+	bool loadConfigFrom(const std::filesystem::path& path);
+	void openPendingConfig();
 	void startExport();
 	void pollExport();
 
@@ -103,6 +106,7 @@ private:
 	void savePreferences();
 	void setLanguage(const std::string& language);
 	void drawApplicationHeader();
+	void drawOpenConfigPopups();
 	void drawNavigation();
 	void drawWorkspace();
 	void drawStatusBar();
@@ -269,6 +273,12 @@ private:
 	// 另存为
 	bool m_openSaveAs = false;
 	std::string m_saveAsPath;
+	bool m_openConfigPopup = false;
+	std::string m_openConfigPath;
+	std::filesystem::path m_openBrowserDir;
+	bool m_confirmOpenConfig = false;
+	bool m_openAfterSave = false;
+	std::filesystem::path m_pendingOpenConfigPath;
 
 	// 预设
 	EffectComposerState m_effectComposer;

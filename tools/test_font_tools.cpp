@@ -7,6 +7,7 @@
 
 #include <include/core/SkString.h>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -258,6 +259,12 @@ namespace
         for (const auto& run : resolved.runs)
             require(run.configured && run.source.find("mapped.ttf") != std::string::npos,
                 "Mapping-specific font was not used before page/system fonts");
+        GlyphInfo spaced;
+        require(resolver.resolveGlyph(config.pages[0], U'A', options.fontSize, spaced, 2),
+            "Spaced mapping resolution failed");
+        require(std::abs((spaced.advance - resolved.advance) - 8.0f) < 0.01f &&
+            std::abs((spaced.runs[4].x - resolved.runs[4].x) - 8.0f) < 0.01f,
+            "Mapped-character spacing did not update run positions and total advance");
         config.output_file = pathString(directory.path / "mapped.fnt");
         FntGen generator;
         require(generator.run(config, directory.path), "Mapped atlas export failed");
@@ -270,6 +277,21 @@ namespace
             require(exported.runs[i].codepoint == resolved.runs[i].codepoint &&
                 exported.runs[i].name == resolved.runs[i].name && exported.runs[i].source == resolved.runs[i].source,
                 "Analysis/export font resolution diverged");
+
+        auto phraseConfig = config;
+        phraseConfig.mapping_effect_scope = "whole_phrase";
+        phraseConfig.mapping_text_spacing = 2;
+        phraseConfig.output_file = pathString(directory.path / "phrase.fnt");
+        FntGen phraseGenerator;
+        require(phraseGenerator.run(phraseConfig, directory.path), "Whole-phrase mapping export failed");
+        const auto& phraseGlyphs = phraseGenerator.getFntInfo().pages[0].glyphs;
+        require(phraseGlyphs.size() == 2 && phraseGlyphs[0].codepoint == U'A' &&
+            phraseGlyphs[0].phrasePathValid && phraseGlyphs[1].codepoint == U'B' &&
+            !phraseGlyphs[1].phrasePathValid,
+            "Whole-phrase effects grouped ordinary single-character glyphs or missed mapped text");
+        require(std::abs((phraseGlyphs[0].advance - exported.advance) - 8.0f) < 0.01f,
+            "Mapped spacing was not applied to the exported glyph advance");
+
         const auto aAnalysis = font_tools::analyzeText(config, 0, directory.path, "A", options);
         require(aAnalysis.glyphs.size() == exported.runs.size(), "Analysis/export run count diverged");
         for (size_t i = 0; i < exported.runs.size(); ++i)
@@ -342,8 +364,9 @@ namespace
         GenerateConfig legacy;
         const std::string legacyJson = R"({"pages":[{"text":"A","fonts":[]}]})";
         ajson::load_from_buff(legacy, legacyJson.c_str(), legacyJson.size());
-        require(legacy.pages.size() == 1 && legacy.pages[0].character_mappings.empty(),
-            "Legacy config unexpectedly activated character mappings");
+        require(legacy.pages.size() == 1 && legacy.pages[0].character_mappings.empty() &&
+            legacy.mapping_effect_scope == "legacy" && legacy.mapping_text_spacing == 0,
+            "Legacy config did not preserve mapping behavior defaults");
     }
 
     void checkInvalidMappingsPreserveOutput(const fs::path& fixture)

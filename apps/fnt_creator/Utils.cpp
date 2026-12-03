@@ -9,6 +9,7 @@
 #include "include/core/SkPath.h"
 #include "include/core/SkPathUtils.h"
 #include "include/core/SkStrokeRec.h"
+#include "include/pathops/SkPathOps.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
 #include "tinyutf8.h"
@@ -84,6 +85,10 @@ void normalizeConfig(GenerateConfig& config)
 
     config.spacing_glyph_x = std::max(config.spacing_glyph_x, 0);
     config.spacing_glyph_y = std::max(config.spacing_glyph_y, 0);
+    config.mapping_text_spacing = std::clamp(config.mapping_text_spacing, -1000, 1000);
+    if (config.mapping_effect_scope != "legacy" && config.mapping_effect_scope != "per_character" &&
+        config.mapping_effect_scope != "whole_phrase")
+        config.mapping_effect_scope = "legacy";
 
     config.padding_left = std::max(config.padding_left, 0);
     config.padding_right = std::max(config.padding_right, 0);
@@ -281,12 +286,14 @@ static SkRect shadowBounds(const SkPaint& paint, const SkRect& src)
     return filter->computeFastBounds(src);
 }
 
-void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints)
+void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints, bool groupRuns)
 {
     glyphInfo.glyphBounds = SkRect::MakeEmpty();
     glyphInfo.outlineBounds = SkRect::MakeEmpty();
     glyphInfo.effectBounds = SkRect::MakeEmpty();
     glyphInfo.contentBox = SkIRect::MakeEmpty();
+    glyphInfo.phrasePath.reset();
+    glyphInfo.phrasePathValid = false;
 
     // 空白字符（如空格）不绘制任何内容。阴影的 computeFastBounds 会把空矩形外扩成非空，所以必须提前返回
     if (glyphInfo.metricsBounds.isEmpty())
@@ -295,6 +302,78 @@ void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints)
     // Mapped strings remain one exported glyph, but each rendered scalar has its own font.
     if (!glyphInfo.runs.empty())
     {
+        if (groupRuns)
+        {
+            SkOpBuilder unionBuilder;
+            bool hasInk = false;
+            bool canGroup = true;
+            for (const auto& run : glyphInfo.runs)
+            {
+                if (!run.font.getTypeface()) { canGroup = false; break; }
+                const SkGlyphID id = run.font.unicharToGlyph((SkUnichar)run.codepoint);
+                SkPath path;
+                if (!run.font.getPath(id, &path) || path.isEmpty())
+                {
+                    SkRect metrics;
+                    run.font.measureText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, &metrics);
+                    if (!metrics.isEmpty()) canGroup = false; // bitmap/color glyph: retain scalar rendering
+                    continue; // whitespace has no contour to add
+                }
+                SkPath positioned;
+                path.offset(run.x, 0, &positioned);
+                unionBuilder.add(positioned, kUnion_SkPathOp);
+                hasInk = true;
+            }
+            if (canGroup && hasInk && unionBuilder.resolve(&glyphInfo.phrasePath))
+            {
+                glyphInfo.phrasePathValid = true;
+                glyphInfo.glyphBounds = glyphInfo.phrasePath.getBounds();
+                SkRect effect = glyphInfo.glyphBounds;
+
+                // Include hinted raster bounds in the cell extents, as in scalar mode.
+                for (const auto& run : glyphInfo.runs)
+                {
+                    if (!run.font.getTypeface()) continue;
+                    const auto scalar = getGlyphInfo(run.font, run.codepoint);
+                    SkRect scalarGlyph = scalar.metricsBounds;
+                    SkPath scalarPath;
+                    const SkGlyphID id = run.font.unicharToGlyph((SkUnichar)run.codepoint);
+                    if (run.font.getPath(id, &scalarPath) && !scalarPath.isEmpty()) scalarGlyph.join(scalarPath.getBounds());
+                    if (!scalarGlyph.isEmpty()) glyphInfo.glyphBounds.join(scalarGlyph.makeOffset(run.x, 0));
+                }
+                effect = glyphInfo.glyphBounds;
+
+                if (paints.hasOutline)
+                {
+                    SkPath strokePath;
+                    if (skpathutils::FillPathWithPaint(glyphInfo.phrasePath, paints.outline, &strokePath))
+                        glyphInfo.outlineBounds = strokePath.getBounds();
+                    else
+                    {
+                        const SkScalar radius = SkStrokeRec::GetInflationRadius(paints.outline, paints.outline.getStyle());
+                        glyphInfo.outlineBounds = glyphInfo.glyphBounds.makeOutset(radius, radius);
+                    }
+                    // Raster bounds account for hinting differences at the outside edge.
+                    for (const auto& run : glyphInfo.runs)
+                    {
+                        if (!run.font.getTypeface()) continue;
+                        const SkGlyphID id = run.font.unicharToGlyph((SkUnichar)run.codepoint);
+                        SkRect raster;
+                        run.font.getBounds(&id, 1, &raster, &paints.outline);
+                        if (!raster.isEmpty()) glyphInfo.outlineBounds.join(raster.makeOffset(run.x, 0));
+                    }
+                    effect.join(glyphInfo.outlineBounds);
+                    for (auto& paint : paints.outlineShadows)
+                        effect.join(shadowBounds(paint, glyphInfo.outlineBounds));
+                }
+                for (auto& paint : paints.textShadows)
+                    effect.join(shadowBounds(paint, glyphInfo.glyphBounds));
+
+                glyphInfo.effectBounds = effect;
+                if (!effect.isEmpty()) glyphInfo.contentBox = effect.makeOutset(1, 1).roundOut();
+                return;
+            }
+        }
         for (const auto& run : glyphInfo.runs)
         {
             if (!run.font.getTypeface()) continue;

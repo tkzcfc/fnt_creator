@@ -237,6 +237,7 @@ std::string FntGen::makeMatchKey(const GenerateConfig& config, const std::filesy
         }
         key += ';';
     }
+    key += "mappingTextSpacing=" + std::to_string(config.mapping_text_spacing) + ";";
     return key;
 }
 
@@ -263,7 +264,8 @@ bool FntGen::matchFont(const GenerateConfig& config, const std::filesystem::path
             }
             GlyphInfo glyph;
             bool complete = false;
-            try { complete = resolver.resolveGlyph(pageCfg, codepoint, config.text_style.font_size, glyph); }
+            try { complete = resolver.resolveGlyph(pageCfg, codepoint, config.text_style.font_size, glyph,
+                config.mapping_text_spacing); }
             catch (const std::exception& e)
             {
                 m_lastError = "Page " + std::to_string(i + 1) + ": " + e.what();
@@ -329,7 +331,8 @@ void FntGen::computeLineMetrics(const GenerateConfig& config)
             };
             if (glyphInfo.runs.empty()) includeMetrics(glyphInfo.font);
             else for (const auto& run : glyphInfo.runs) includeMetrics(run.font);
-            computeGlyphLayerBounds(glyphInfo, paints);
+            computeGlyphLayerBounds(glyphInfo, paints,
+                config.mapping_effect_scope == "whole_phrase" && glyphInfo.runs.size() > 1);
             if (config.auto_line_height && !glyphInfo.effectBounds.isEmpty())
             {
                 maxAscent = std::max(maxAscent, std::ceil(-glyphInfo.effectBounds.fTop));
@@ -670,6 +673,29 @@ void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCan
                 if (run.font.getTypeface())
                     canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x + run.x, y, run.font, paint);
     };
+    auto drawScalarEffects = [&](const GlyphInfo& glyphInfo, SkScalar drawx, SkScalar drawy)
+    {
+        for (const auto& run : glyphInfo.runs)
+        {
+            if (!run.font.getTypeface()) continue;
+            const auto scalar = getGlyphInfo(run.font, run.codepoint);
+            GlyphInfo bounds = scalar;
+            computeGlyphLayerBounds(bounds, paints);
+            const SkScalar x = drawx + run.x;
+            if (paints.hasOutline)
+            {
+                for (auto& shadowPaint : paints.outlineShadows)
+                    canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x, drawy, run.font, shadowPaint);
+                setPaintShader(paints.outline, config.text_style.outline_effect,
+                    bounds.outlineBounds.makeOffset(x, drawy));
+                canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x, drawy, run.font, paints.outline);
+            }
+            for (auto& shadowPaint : paints.textShadows)
+                canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x, drawy, run.font, shadowPaint);
+            setPaintShader(paints.text, config.text_style.effect, bounds.glyphBounds.makeOffset(x, drawy));
+            canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x, drawy, run.font, paints.text);
+        }
+    };
 
     // 字在图集中的位置 (x, y) 已由 layoutGlyphs 算好，这里只负责绘制
     for (auto& glyphInfo : page.glyphs)
@@ -686,24 +712,47 @@ void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCan
         canvas->save();
         canvas->clipRect(SkRect::MakeXYWH((SkScalar)glyphInfo.x, (SkScalar)glyphInfo.y, (SkScalar)glyphInfo.width, (SkScalar)glyphInfo.height));
 
-        // 描边绘制
-        if (paints.hasOutline)
+        const bool groupedPhrase = config.mapping_effect_scope == "whole_phrase" &&
+            glyphInfo.runs.size() > 1 && glyphInfo.phrasePathValid;
+        const bool perCharacter = config.mapping_effect_scope == "per_character" && !glyphInfo.runs.empty();
+        if (groupedPhrase)
         {
-            // 描边阴影（使用描边画笔的几何形状，从描边外缘发出）
-            for (auto& shadowPaint : paints.outlineShadows)
-                drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
-
-            setPaintShader(paints.outline, config.text_style.outline_effect, outlineRect);
-            drawGlyph(glyphInfo, drawx, drawy, paints.outline);
+            // Draw the union silhouette once so adjacent mapped scalars share one outline and one effect field.
+            canvas->save();
+            canvas->translate(drawx, drawy);
+            if (paints.hasOutline)
+            {
+                for (auto& shadowPaint : paints.outlineShadows)
+                    canvas->drawPath(glyphInfo.phrasePath, shadowPaint);
+                setPaintShader(paints.outline, config.text_style.outline_effect, glyphInfo.outlineBounds);
+                canvas->drawPath(glyphInfo.phrasePath, paints.outline);
+            }
+            for (auto& shadowPaint : paints.textShadows)
+                canvas->drawPath(glyphInfo.phrasePath, shadowPaint);
+            setPaintShader(paints.text, config.text_style.effect, glyphInfo.glyphBounds);
+            canvas->drawPath(glyphInfo.phrasePath, paints.text);
+            canvas->restore();
         }
-
-        // 文字阴影
-        for (auto& shadowPaint : paints.textShadows)
-            drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
-
-        // 文字绘制
-        setPaintShader(paints.text, config.text_style.effect, glyphRect);
-        drawGlyph(glyphInfo, drawx, drawy, paints.text);
+        else if (perCharacter)
+        {
+            // Each replacement scalar gets its own silhouette, shader bounds, outline and shadows.
+            drawScalarEffects(glyphInfo, drawx, drawy);
+        }
+        else
+        {
+            // Legacy mode deliberately preserves the previous scalar geometry and phrase-wide gradient bounds.
+            if (paints.hasOutline)
+            {
+                for (auto& shadowPaint : paints.outlineShadows)
+                    drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
+                setPaintShader(paints.outline, config.text_style.outline_effect, outlineRect);
+                drawGlyph(glyphInfo, drawx, drawy, paints.outline);
+            }
+            for (auto& shadowPaint : paints.textShadows)
+                drawGlyph(glyphInfo, drawx, drawy, shadowPaint);
+            setPaintShader(paints.text, config.text_style.effect, glyphRect);
+            drawGlyph(glyphInfo, drawx, drawy, paints.text);
+        }
 
         if (config.is_draw_debug)
         {

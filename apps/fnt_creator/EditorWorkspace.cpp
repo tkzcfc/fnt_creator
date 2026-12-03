@@ -4,6 +4,7 @@
 
 #include <glad/glad.h>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -277,6 +278,7 @@ void Editor::imguiDraw()
     ImGui::SetCursorPosY(bodyTop + bodyHeight);
     drawStatusBar();
     drawSaveAsPopup();
+    drawOpenConfigPopups();
     ImGui::End();
     drawFontTools();
     drawAdditionalTools();
@@ -295,6 +297,8 @@ void Editor::drawApplicationHeader()
         ImGui::TextColored(accent, "FNT Creator");
         if (ImGui::BeginMenu(tr("文件###file_menu", "File###file_menu")))
         {
+            if (ImGui::MenuItem(tr("打开配置…", "Open config..."), "Ctrl+O"))
+                m_openConfigPopup = true;
             save |= ImGui::MenuItem(tr("保存", "Save"), "Ctrl+S");
             saveAs |= ImGui::MenuItem(tr("另存为…", "Save as..."), "Ctrl+Shift+S");
             ImGui::Separator();
@@ -374,8 +378,156 @@ void Editor::drawApplicationHeader()
             ImGui::SetTooltip("%s", pathToUtf8(m_configPath).c_str());
         ImGui::EndMenuBar();
     }
+    const bool openShortcut = (io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_O, false);
+    if (openShortcut)
+        m_openConfigPopup = true;
     if (saveAs || (save && m_configPath.empty())) m_openSaveAs = true;
     else if (save) saveConfigTo(m_configPath);
+}
+
+void Editor::drawOpenConfigPopups()
+{
+    const char* openPopupId = "##open_config";
+    const char* confirmPopupId = "##confirm_open_config";
+    if (m_openConfigPopup)
+    {
+        m_openConfigPopup = false;
+        m_openConfigPath = m_configPath.empty() ? std::string("config.json") : pathToUtf8(m_configPath);
+        m_openBrowserDir = configDir();
+        ImGui::OpenPopup(openPopupId);
+    }
+
+    if (ImGui::BeginPopupModal(openPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        const std::string baseDir = pathToUtf8(configDir());
+        ensureGlyphs(baseDir);
+        ImGui::Text(tr("配置文件路径（相对路径相对于 %s）", "Config file path (relative to %s)"), baseDir.c_str());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 32.0f);
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputText("##open_config_path", &m_openConfigPath, ImGuiInputTextFlags_EnterReturnsTrue);
+        ensureGlyphs(m_openConfigPath);
+
+        if (m_openBrowserDir.empty())
+            m_openBrowserDir = configDir();
+        if (ImGui::Button(tr("上一级", "Up")) && !m_openBrowserDir.parent_path().empty())
+            m_openBrowserDir = m_openBrowserDir.parent_path();
+        ImGui::SameLine();
+        const std::string browserPath = pathToUtf8(m_openBrowserDir);
+        ensureGlyphs(browserPath);
+        ImGui::TextDisabled("%s", browserPath.c_str());
+
+        std::vector<fs::path> directories;
+        std::vector<fs::path> configFiles;
+        std::error_code iterError;
+        for (fs::directory_iterator it(m_openBrowserDir, iterError), end; !iterError && it != end; it.increment(iterError))
+        {
+            const fs::path entryPath = it->path();
+            std::error_code entryError;
+            if (it->is_directory(entryError) && !entryError)
+                directories.push_back(entryPath);
+            else if (it->is_regular_file(entryError) && !entryError && endsWithIgnoreCase(pathToUtf8(entryPath.extension()), ".json"))
+                configFiles.push_back(entryPath);
+        }
+        std::sort(directories.begin(), directories.end());
+        std::sort(configFiles.begin(), configFiles.end());
+        ImGui::BeginChild("##open_config_files", ImVec2(ImGui::GetFontSize() * 34.0f, ImGui::GetFontSize() * 9.0f), true);
+        for (const auto& directory : directories)
+        {
+            const std::string name = "[DIR] " + pathToUtf8(directory.filename());
+            ensureGlyphs(name);
+            if (ImGui::Selectable(name.c_str()))
+                m_openBrowserDir = directory;
+        }
+        fs::path chosen = pathFromUtf8(m_openConfigPath);
+        if (chosen.is_relative())
+            chosen = configDir() / chosen;
+        for (const auto& file : configFiles)
+        {
+            const std::string name = pathToUtf8(file.filename());
+            ensureGlyphs(name);
+            const bool selected = chosen.lexically_normal() == file.lexically_normal();
+            if (ImGui::Selectable(name.c_str(), selected))
+            {
+                m_openConfigPath = pathToUtf8(file);
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    requestOpenConfig(file);
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui::EndChild();
+
+        fs::path target = pathFromUtf8(m_openConfigPath);
+        if (target.is_relative())
+            target = configDir() / target;
+        target = target.lexically_normal();
+        if (!m_openConfigPath.empty())
+            ImGui::TextDisabled(tr("将打开：%s", "Will open: %s"), pathToUtf8(target).c_str());
+
+        const bool openRequested = ImGui::Button(tr("打开", "Open")) || enter;
+        if (openRequested && !m_openConfigPath.empty())
+        {
+            requestOpenConfig(target);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("取消", "Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (m_confirmOpenConfig && !ImGui::IsPopupOpen(confirmPopupId))
+        ImGui::OpenPopup(confirmPopupId);
+    if (ImGui::BeginPopupModal(confirmPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        const std::string target = pathToUtf8(m_pendingOpenConfigPath);
+        ensureGlyphs(target);
+        ImGui::TextWrapped(tr("当前配置有未保存的修改。是否先保存，再打开 %s？", "The current config has unsaved changes. Save before opening %s?"), target.c_str());
+        if (ImGui::Button(tr("保存", "Save")))
+        {
+            m_confirmOpenConfig = false;
+            if (m_configPath.empty())
+            {
+                m_openAfterSave = true;
+                m_openSaveAs = true;
+            }
+            else
+            {
+                m_openAfterSave = true;
+                if (!saveConfigTo(m_configPath))
+                {
+                    m_openAfterSave = false;
+                    m_confirmOpenConfig = true;
+                }
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("不保存", "Don't save")))
+        {
+            m_confirmOpenConfig = false;
+            ImGui::CloseCurrentPopup();
+            openPendingConfig();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("取消", "Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            m_confirmOpenConfig = false;
+            m_pendingOpenConfigPath.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // A canceled Save As must also cancel the queued open request.
+    const char* saveAsPopupId = tr("另存为###save_as", "Save as###save_as");
+    if (m_openAfterSave && !m_openSaveAs && !ImGui::IsPopupOpen(saveAsPopupId))
+    {
+        m_openAfterSave = false;
+        m_pendingOpenConfigPath.clear();
+    }
 }
 
 void Editor::drawRenderSelector()
