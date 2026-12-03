@@ -102,6 +102,14 @@ add_custom_command(TARGET ${APP_NAME} POST_BUILD
         $<TARGET_FILE_DIR:${APP_NAME}>/presets
 )
 
+# Editor UI language resources. Add a JSON file under resources/locales/ to
+# make it available from the packaged executable without changing C++ code.
+add_custom_command(TARGET ${APP_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/locales
+        $<TARGET_FILE_DIR:${APP_NAME}>/locales
+)
+
 option(FNT_CREATOR_BUILD_TESTS "Build headless editor and font regression tests" OFF)
 if(FNT_CREATOR_BUILD_TESTS)
     enable_testing()

@@ -13,6 +13,7 @@
 #include "EditorIO.h"
 #include "EffectComposer.h"
 #include "LabelPreview.h"
+#include "Localization.h"
 #include "async++.h"
 
 #include <imgui.h>
@@ -53,12 +54,13 @@ private:
 	// ---- 界面字体和语言 (Editor.cpp) ----
 
 	void setupFonts(float contentScale);
+	void loadLanguages();
 	bool buildUiFont(const std::filesystem::path& path);
 	void rebuildFontsIfNeeded();
 	// 字体里缺少 text 中的字时，记下来在下一帧重建字体图集
 	void ensureGlyphs(const char* text);
 	void ensureGlyphs(const std::string& text) { ensureGlyphs(text.c_str()); }
-	// 根据用户选择返回中文或英文；字体能力独立管理
+	// 根据用户选择返回翻译；语言资源缺少条目时回退到英文。
 	const char* tr(const char* zh, const char* en);
 
 	// ---- 生成和预览 (Editor.cpp) ----
@@ -93,7 +95,7 @@ private:
 	void setupTheme();
 	void loadPreferences();
 	void savePreferences();
-	void setLanguage(bool chinese);
+	void setLanguage(const std::string& language);
 	void drawApplicationHeader();
 	void drawNavigation();
 	void drawWorkspace();
@@ -136,7 +138,8 @@ private:
 
 	// 界面字体
 	bool m_chinese = false; // 当前字体是否支持中文，与界面语言无关
-	bool m_useChinese = true;
+	std::vector<editor_localization::Language> m_languages;
+	std::string m_language = "en";
 	EditorPreferences m_preferences;
 	std::filesystem::path m_preferencesPath;
 	enum class Section { Content, Style, Presets, Spacing, Atlas, Export, Advanced };

@@ -98,7 +98,7 @@ Use absolute paths if the launch directory is uncertain. When saving a project i
 
 | Task | Where to find it |
 | --- | --- |
-| Change UI language | **Settings → Language**; Simplified Chinese and English are available |
+| Change UI language | **Settings → Language**; add a JSON file under `resources/locales/` to add a language |
 | Apply a built-in effect | **Text effects → One-click styles**; filter and click a style |
 | Combine common effects | **Text effects → Quick composer**, then **Apply quick combination** |
 | Save a custom style | **Effect presets → Save current effect as preset** |
@@ -109,7 +109,7 @@ Use absolute paths if the launch directory is uncertain. When saving a project i
 
 Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor also loads a `presets/` directory next to the project and saves custom presets there. Quick composer settings remain a draft until applied; use **Individual controls** for complex gradients and layered shadows.
 
-Language and panel layout are stored in the system user configuration directory, separately from the font project. The UI uses an available system CJK font; override it with `FNT_CREATOR_UI_FONT` if needed. Without a suitable Chinese UI font, the interface uses English.
+Language and panel layout are stored in the system user configuration directory, separately from the font project. English and Simplified Chinese are built into the editor; optional `resources/locales/en.json` and `zh.json` files override matching built-in strings, while omitted entries keep their built-in text. The UI uses an available system CJK font; override it with `FNT_CREATOR_UI_FONT` if needed. See [`resources/locales/README.md`](resources/locales/README.md) to add another UI language with one UTF-8 JSON file. Untranslated entries fall back to English, and builds copy locale files to `locales/` beside the executable.
 
 ## Configuration reference
 

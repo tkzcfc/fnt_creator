@@ -157,6 +157,7 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     setupFonts(contentScale);
+    loadLanguages();
     loadPreferences();
 
     m_texture = std::make_unique<Texture>();
@@ -229,6 +230,20 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
 // ---------------------------------------------------------------------------
 // 界面字体和语言
 // ---------------------------------------------------------------------------
+
+void Editor::loadLanguages()
+{
+    std::vector<fs::path> bases;
+    if (const fs::path executableDir = getExecutableDir(); !executableDir.empty())
+        bases.push_back(executableDir);
+
+    std::error_code ec;
+    const fs::path workingDir = fs::current_path(ec);
+    if (!ec)
+        bases.push_back(workingDir);
+
+    m_languages = editor_localization::loadLanguages(bases);
+}
 
 void Editor::setupFonts(float contentScale)
 {
@@ -348,10 +363,29 @@ void Editor::ensureGlyphs(const char* text)
 
 const char* Editor::tr(const char* zh, const char* en)
 {
-    if (!m_useChinese || !m_chinese)
-        return en;
-    ensureGlyphs(zh);
-    return zh;
+    // External en/zh resources override built-in strings when present. An
+    // omitted translation falls back to the language's built-in source text.
+    for (const auto& language : m_languages)
+    {
+        if (language.id != m_language)
+            continue;
+        const auto it = language.translations.find(en ? en : "");
+        if (it != language.translations.end() && !it->second.empty())
+        {
+            ensureGlyphs(it->second);
+            return it->second.c_str();
+        }
+        break;
+    }
+
+    if (m_language == "zh" && m_chinese)
+    {
+        ensureGlyphs(zh);
+        return zh;
+    }
+
+    ensureGlyphs(en);
+    return en;
 }
 
 // ---------------------------------------------------------------------------

@@ -183,13 +183,25 @@ void Editor::loadPreferences()
     m_preferences.inspectorWidth = std::clamp(m_preferences.inspectorWidth, 340.0f, 640.0f);
     m_preferences.atlasRatio = std::clamp(m_preferences.atlasRatio, 0.25f, 0.75f);
     m_preferences.workspaceView = std::clamp(m_preferences.workspaceView, 0, 2);
-    m_useChinese = m_chinese && m_preferences.language != "en";
+    // Existing preference files omitted the field on first launch; keep the
+    // previous default of Chinese when a Chinese-capable UI font is present.
+    const std::string requestedLanguage = m_preferences.language.empty()
+        ? (m_chinese ? "zh" : "en") : m_preferences.language;
+    m_language = "en";
+    for (const auto& language : m_languages)
+    {
+        if (language.id != requestedLanguage)
+            continue;
+        if (language.id != "zh" || m_chinese)
+            m_language = language.id;
+        break;
+    }
 }
 
 void Editor::savePreferences()
 {
     if (m_preferencesPath.empty()) return;
-    m_preferences.language = m_useChinese ? "zh" : "en";
+    m_preferences.language = m_language;
     std::error_code ec;
     fs::create_directories(m_preferencesPath.parent_path(), ec);
     std::string error;
@@ -198,9 +210,17 @@ void Editor::savePreferences()
     m_preferencesChanged = false;
 }
 
-void Editor::setLanguage(bool chinese)
+void Editor::setLanguage(const std::string& language)
 {
-    m_useChinese = chinese && m_chinese;
+    for (const auto& available : m_languages)
+    {
+        if (available.id != language)
+            continue;
+        if (available.id == "zh" && !m_chinese)
+            return;
+        m_language = available.id;
+        break;
+    }
     // 瞬时消息使用生成时的语言，切换时清空，下一条消息会使用新语言。
     m_message.clear();
     m_preferencesChanged = true;
@@ -314,9 +334,15 @@ void Editor::drawApplicationHeader()
             }
             if (ImGui::BeginMenu(tr("语言 / Language###language_menu", "Language###language_menu")))
             {
-                if (ImGui::MenuItem("English", nullptr, !m_useChinese)) setLanguage(false);
-                if (ImGui::MenuItem(m_chinese ? "简体中文" : "Chinese (font required)", nullptr, m_useChinese, m_chinese))
-                    setLanguage(true);
+                for (const auto& language : m_languages)
+                {
+                    const bool enabled = language.id != "zh" || m_chinese;
+                    std::string label = enabled ? language.name : "Chinese (font required)";
+                    if (enabled)
+                        ensureGlyphs(language.name);
+                    if (ImGui::MenuItem(label.c_str(), nullptr, m_language == language.id, enabled))
+                        setLanguage(language.id);
+                }
                 if (!m_chinese)
                     ImGui::TextUnformatted("Set FNT_CREATOR_UI_FONT to a CJK font to enable Chinese.");
                 ImGui::EndMenu();

@@ -109,7 +109,11 @@ bool Editor::imguiBlendMode(const char* label, std::string* mode)
 
     std::string preview;
     if (index >= 0)
-        preview = m_useChinese ? stringFormat("%s %s", kBlendModes[index].value, tr(kBlendModes[index].zh, "")) : kBlendModes[index].value;
+    {
+        const char* translated = tr(kBlendModes[index].zh, kBlendModes[index].value);
+        preview = (m_language == "zh" && m_chinese)
+            ? stringFormat("%s %s", kBlendModes[index].value, translated) : translated;
+    }
     else if (mode->empty() || *mode == "Default")
         preview = defaultName;
     else
@@ -125,7 +129,9 @@ bool Editor::imguiBlendMode(const char* label, std::string* mode)
         }
         for (int i = 0; i < IM_ARRAYSIZE(kBlendModes); ++i)
         {
-            std::string name = m_useChinese ? stringFormat("%s %s", kBlendModes[i].value, tr(kBlendModes[i].zh, "")) : kBlendModes[i].value;
+            const char* translated = tr(kBlendModes[i].zh, kBlendModes[i].value);
+            std::string name = (m_language == "zh" && m_chinese)
+                ? stringFormat("%s %s", kBlendModes[i].value, translated) : translated;
             if (ImGui::Selectable(name.c_str(), i == index))
             {
                 *mode = kBlendModes[i].value;
