@@ -199,6 +199,8 @@ struct GenerateConfig
         padding_right = 0;
         power_of_two = true;
         max_width = 4096;
+        max_height = 4096;
+        max_memory_mb = 64;
 
         is_draw_debug = false;
         is_debug_draw_glyph_all_area = true;
@@ -253,6 +255,10 @@ struct GenerateConfig
     bool power_of_two;
     // 输出图片最大宽度
     int max_width;
+    // 输出图片最大高度（取 2 的幂之后也不能超过）
+    int max_height;
+    // 单页 RGBA8 原始像素内存上限（MiB），不含渲染临时内存
+    int max_memory_mb;
 
 
     // 字体样式
@@ -294,6 +300,8 @@ AJSON(GenerateConfig,
     padding_left,
     power_of_two,
     max_width,
+    max_height,
+    max_memory_mb,
     is_draw_debug,
     is_debug_draw_glyph_all_area,
     is_debug_draw_glyph_outline_thickness_area,

@@ -160,9 +160,20 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     loadLanguages();
     loadPreferences();
 
+    // Render previews on a shared OpenGL context so GPU work never blocks the UI thread.
+    // If the shared context cannot be created, the worker still renders through Skia's CPU path.
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    m_renderContextWindow = glfwCreateWindow(1, 1, "FNT Creator renderer", nullptr, window);
+    if (m_renderContextWindow)
+    {
+        glfwMakeContextCurrent(m_renderContextWindow);
+        {
+            FntGen gpuProbe;
+            m_gpuAvailable = gpuProbe.supportGPU();
+        }
+        glfwMakeContextCurrent(window);
+    }
     m_texture = std::make_unique<Texture>();
-    m_gen = std::make_unique<FntGen>();
-    m_gen->setEditorMode(true);
 
     for (auto& page : m_config.pages)
         ensureGlyphs(page.text);
@@ -208,18 +219,40 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
         glfwPollEvents();
     }
 
-    // 后台线程可能还在使用 m_gen
+    // 等待后台渲染结束，并回收尚未交给主线程的共享纹理。
     if (m_fntRenderBusy && m_fntRenderTask.valid())
+    {
         m_fntRenderTask.wait();
+        try
+        {
+            const RenderCompletion completion = m_fntRenderTask.get();
+            if (completion.textureId != 0)
+            {
+                GLuint texture = completion.textureId;
+                glDeleteTextures(1, &texture);
+            }
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "render exception during shutdown: " << e.what() << std::endl;
+        }
+    }
     if (m_exporting && m_exportTask.valid())
         m_exportTask.wait();
 
     savePreferences();
 
-    m_gen = nullptr;
     m_exportGen = nullptr;
     m_texture = nullptr;
     clearFontTools();
+    clearAdditionalTools();
+
+    if (m_renderContextWindow)
+    {
+        glfwMakeContextCurrent(window);
+        glfwDestroyWindow(m_renderContextWindow);
+        m_renderContextWindow = nullptr;
+    }
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -402,6 +435,7 @@ void Editor::markChanged(bool needRender)
 
 void Editor::requestRender()
 {
+    ++m_renderRevision;
     m_needReRender = true;
     m_lastChangeTime = nowSeconds();
 }
@@ -413,17 +447,31 @@ void Editor::fntRender()
         if (!m_fntRenderTask.ready())
             return;
 
-        bool ok = false;
+        RenderCompletion completion;
         try
         {
-            ok = m_fntRenderTask.get();
+            completion = m_fntRenderTask.get();
         }
         catch (const std::exception& e)
         {
             std::cerr << "render exception: " << e.what() << std::endl;
+            completion.revision = m_renderingRevision;
+            completion.error = e.what();
         }
         m_fntRenderBusy = false;
-        finishRender(ok, nowSeconds() - m_renderStartTime);
+        const double seconds = nowSeconds() - m_renderStartTime;
+        if (completion.revision == m_renderRevision)
+            finishRender(std::move(completion), seconds);
+        else
+        {
+            // A newer edit arrived while this render was running; never display its stale atlas.
+            m_lastRenderSeconds = seconds;
+            if (completion.textureId != 0)
+            {
+                GLuint texture = completion.textureId;
+                glDeleteTextures(1, &texture);
+            }
+        }
     }
 
     if (!m_needReRender)
@@ -453,117 +501,141 @@ void Editor::startRender()
         return;
     }
     m_showPage = std::clamp(m_showPage, 0, (int)m_config.pages.size() - 1);
-    m_renderingPage = m_showPage;
-    m_gen->setEditorShowPageIndex(m_showPage);
 
     m_renderStartTime = nowSeconds();
     m_lastRenderStartTime = m_renderStartTime;
+    m_renderingRevision = m_renderRevision;
 
-    // 后台线程使用配置的副本，主线程可以继续修改 m_config
+    // 后台线程只接收不可变快照；多次编辑只会保留最新配置供下一次渲染使用。
     GenerateConfig config = m_config;
     const fs::path textBaseDir = configDir();
-    // 文件读取与归一化在运行副本上完成，不把文件内容写回项目。
-    if (m_gen->supportGPU() && config.use_gpu)
-    {
-        // GPU 渲染使用主线程的 OpenGL 上下文，只能同步执行
-        const bool ok = m_gen->run(config, textBaseDir);
-        finishRender(ok, nowSeconds() - m_renderStartTime);
-    }
-    else
-    {
-        m_fntRenderBusy = true;
-        FntGen* gen = m_gen.get();
-        m_fntRenderTask = async::spawn([gen, config, textBaseDir] {
-            return gen->run(config, textBaseDir);
-        });
-    }
+    const int pageIndex = m_showPage;
+    const uint64_t revision = m_renderingRevision;
+    GLFWwindow* renderContext = m_renderContextWindow;
+    m_fntRenderBusy = true;
+    m_fntRenderTask = async::spawn([config = std::move(config), textBaseDir, pageIndex, revision, renderContext]() mutable {
+        RenderCompletion completion;
+        completion.revision = revision;
+        completion.page = pageIndex;
+        if (renderContext)
+            glfwMakeContextCurrent(renderContext);
+        try
+        {
+            FntGen gen;
+            gen.setEditorMode(true);
+            gen.setEditorShowPageIndex(pageIndex);
+            completion.ok = gen.run(config, textBaseDir);
+            completion.textFiles = gen.getTextFiles();
+            completion.failedFonts = gen.getFailedFonts();
+            if (completion.ok)
+            {
+                const auto& data = gen.getPageRenderOpenglData();
+                const FntInfo& info = gen.getFntInfo();
+                completion.textureId = data.texture_id;
+                completion.usedGPU = data.texture_id != 0;
+                completion.width = static_cast<int>(data.width);
+                completion.height = static_cast<int>(data.height);
+                completion.pixels = data.pixels;
+                completion.lineHeight = info.commonLineHeight;
+                completion.base = info.base;
+                for (const auto& page : info.pages)
+                {
+                    if (page.configIndex != pageIndex || page.glyphs.empty())
+                        continue;
+                    for (const auto& glyph : page.glyphs)
+                    {
+                        PreviewGlyph preview;
+                        preview.id = static_cast<uint32_t>(glyph.codepoint);
+                        preview.x = glyph.x;
+                        preview.y = glyph.y;
+                        preview.width = glyph.width;
+                        preview.height = glyph.height;
+                        preview.xoffset = glyph.xoffset;
+                        preview.yoffset = glyph.yoffset;
+                        preview.xadvance = glyph.xadvance;
+                        preview.page = glyph.page;
+                        completion.glyphs[preview.id] = preview;
+                    }
+                    break;
+                }
+            }
+            else
+            {
+                completion.textureId = gen.getPageRenderOpenglData().texture_id;
+                completion.error = gen.getLastError();
+            }
+        }
+        catch (const std::exception& e)
+        {
+            completion.error = e.what();
+        }
+        if (renderContext)
+            glfwMakeContextCurrent(nullptr);
+        return completion;
+    });
 }
 
-void Editor::finishRender(bool ok, double seconds)
+void Editor::finishRender(RenderCompletion&& completion, double seconds)
 {
     m_lastRenderSeconds = seconds;
-    if (ok)
+    if (completion.ok)
     {
-        const bool hadFileError = std::any_of(m_result.textFiles.begin(), m_result.textFiles.end(),
+        const bool hadFileError = std::any_of(completion.textFiles.begin(), completion.textFiles.end(),
             [](const TextFileInfo& file) { return !file.error.empty(); });
-        takeRenderResult();
+        RenderResult result;
+        result.page = completion.page;
+        result.usedGPU = completion.usedGPU;
+        result.failedFonts = std::move(completion.failedFonts);
+        result.textFiles = std::move(completion.textFiles);
+        if (completion.width > 0 && completion.height > 0)
+        {
+            bool uploaded = false;
+            if (completion.textureId != 0)
+            {
+                uploaded = m_texture->initWithTextureId(completion.textureId, completion.width, completion.height);
+                if (uploaded)
+                    completion.textureId = 0; // ownership transferred to Texture
+                m_texture->setPremultipliedAlpha(true);
+            }
+            else if (!completion.pixels.empty())
+            {
+                uploaded = m_texture->initWithData(completion.width, completion.height, completion.pixels.data(), true);
+                m_texture->setPremultipliedAlpha(false);
+            }
+            if (uploaded)
+            {
+                result.valid = true;
+                result.width = completion.width;
+                result.height = completion.height;
+                result.lineHeight = completion.lineHeight;
+                result.base = completion.base;
+                result.glyphs = std::move(completion.glyphs);
+            }
+        }
+        if (completion.textureId != 0)
+        {
+            GLuint texture = completion.textureId;
+            glDeleteTextures(1, &texture);
+        }
+        if (result.valid && (result.width != m_result.width || result.height != m_result.height || result.page != m_result.page))
+            m_atlasNeedFit = true;
+        m_result = std::move(result);
         if (hadFileError)
             setMessage(tr("文字文件已重新读取", "Text file reloaded"), false);
     }
     else
     {
+        if (completion.textureId != 0)
+        {
+            GLuint texture = completion.textureId;
+            glDeleteTextures(1, &texture);
+        }
         m_result = RenderResult();
-        m_result.page = m_renderingPage;
-        m_result.textFiles = m_gen->getTextFiles();
-        const std::string& error = m_gen->getLastError();
+        m_result.page = completion.page;
+        m_result.textFiles = std::move(completion.textFiles);
+        const std::string& error = completion.error;
         setMessage(error.empty() ? tr("生成失败，详细信息见控制台输出", "Generation failed, see the console output") : error, true);
     }
-    m_gen->clearPageRenderOpenglData();
-}
-
-void Editor::takeRenderResult()
-{
-    const auto& data = m_gen->getPageRenderOpenglData();
-    const FntInfo& info = m_gen->getFntInfo();
-
-    RenderResult result;
-    result.page = m_renderingPage;
-    result.usedGPU = data.texture_id != 0;
-    result.failedFonts = m_gen->getFailedFonts();
-    result.textFiles = m_gen->getTextFiles();
-
-    const FntPage* page = nullptr;
-    for (auto& p : info.pages)
-    {
-        if (p.configIndex == m_renderingPage && !p.glyphs.empty())
-        {
-            page = &p;
-            break;
-        }
-    }
-
-    if (page && data.width > 0 && data.height > 0)
-    {
-        bool uploaded = false;
-        if (data.texture_id != 0)
-        {
-            // GPU 渲染的纹理是预乘 alpha 的
-            uploaded = m_texture->initWithTextureId(data.texture_id, data.width, data.height);
-            m_texture->setPremultipliedAlpha(true);
-        }
-        else if (!data.pixels.empty())
-        {
-            uploaded = m_texture->initWithData(data.width, data.height, (unsigned char*)data.pixels.data(), true);
-            m_texture->setPremultipliedAlpha(false);
-        }
-
-        if (uploaded)
-        {
-            result.valid = true;
-            result.width = (int)data.width;
-            result.height = (int)data.height;
-            result.lineHeight = info.commonLineHeight;
-            result.base = info.base;
-            for (auto& g : page->glyphs)
-            {
-                PreviewGlyph pg;
-                pg.id = (uint32_t)g.codepoint;
-                pg.x = g.x;
-                pg.y = g.y;
-                pg.width = g.width;
-                pg.height = g.height;
-                pg.xoffset = g.xoffset;
-                pg.yoffset = g.yoffset;
-                pg.xadvance = g.xadvance;
-                pg.page = g.page;
-                result.glyphs[pg.id] = pg;
-            }
-        }
-    }
-
-    if (result.valid && (result.width != m_result.width || result.height != m_result.height || result.page != m_result.page))
-        m_atlasNeedFit = true;
-    m_result = std::move(result);
 }
 
 void Editor::setMessage(const std::string& message, bool error)

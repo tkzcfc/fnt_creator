@@ -1,43 +1,100 @@
 {
     "text_style": {
-        "font_size": 48,
-        "color": "#E9FFFFFF",
+        "font_size": 40,
+        "color": "#FFFFFFFF",
         "blend_mode": "SrcOver",
-        "background_color": "#00000000",
-        "is_bold": true,
+        "background_color": "#CE626232",
+        "is_bold": false,
         "is_italic": false,
-        "outline_thickness": 1,
+        "outline_thickness": 5,
         "outline_thickness_render_scale": 2,
-        "outline_color": "#4ADDF3FF",
+        "outline_color": "#FFFFFFFF",
         "outline_blend_mode": "SrcOver",
         "effect": {
             "effect_type": "none"
         },
         "outline_effect": {
-            "effect_type": "none"
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {
+                    "x": 0,
+                    "y": 1
+                },
+                "end": {
+                    "x": 1,
+                    "y": 1
+                },
+                "colors": [
+                    "#741DE7FF",
+                    "#E44D1FFF",
+                    "#F21A14FF"
+                ],
+                "pos": []
+            }
         },
-        "shadows": [
+        "shadows": [],
+        "outline_shadows": [
             {
                 "offsetx": 0,
                 "offsety": 0,
-                "blur_radius": 2,
-                "color": "#30E4FFEA",
+                "blur_radius": 5,
+                "color": "#FF00FFFF",
                 "blend_mode": "SrcOver"
             },
             {
                 "offsetx": 0,
                 "offsety": 0,
-                "blur_radius": 6,
-                "color": "#8F39DDCC",
+                "blur_radius": 10,
+                "color": "#FF00FFFF",
                 "blend_mode": "SrcOver"
-            }
-        ],
-        "outline_shadows": [
+            },
             {
                 "offsetx": 0,
                 "offsety": 0,
-                "blur_radius": 3,
-                "color": "#00C8FFCC",
+                "blur_radius": 15,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 5,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 10,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 15,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 5,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 10,
+                "color": "#FF00FFFF",
+                "blend_mode": "SrcOver"
+            },
+            {
+                "offsetx": 0,
+                "offsety": 0,
+                "blur_radius": 15,
+                "color": "#FF00FFFF",
                 "blend_mode": "SrcOver"
             }
         ]

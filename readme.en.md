@@ -14,7 +14,7 @@ A bitmap font editor with live previews. Export fonts and text effects as **BMFo
 - **Text effects:** 26 built-in presets, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus individual controls for layered effects.
 - **Character sources:** enter text directly or read a UTF-8 file; remove duplicates while preserving first-occurrence order, including CJK and other Unicode characters.
 - **Font fallback and character mappings:** ordered font files, family names, or directories; override replacement text and fallback fonts for individual characters.
-- **Font inspection tools:** preview fonts supporting a character, or inspect the actual font used for each character in a text sample.
+- **Font and export inspection:** find fonts, analyze text, check project coverage and existing exports, browse Unicode characters, and compare font faces.
 - **Layout inspection:** preview Cocos2d-x Label coordinates, content bounds, anchors, character spacing, and explicit line breaks.
 - **Shared workflow:** use the same JSON project in the editor and CLI, with transparent backgrounds, automatic spacing, and CPU / GPU rendering.
 
@@ -136,12 +136,26 @@ Edit mappings under **Content & fonts**, or add `character_mappings` to a page:
 - `fonts/` (a trailing slash is optional) recursively loads `.ttf`, `.otf`, `.ttc`, and `.otc` files in sorted path order, expanded at that position in the list. `fonts/*.ttf` or `fonts/Name?.otf` matches only that directory; `*` and `?` are supported, `**` is not. List order determines priority.
 - Rendering is per Unicode scalar; complex-script shaping and multi-codepoint emoji composition are not performed.
 
-## Font tools
+## Font and inspection tools
 
-The top **Tools** menu opens two windows, each with a configuration page selector:
+The top **Tools** menu provides six windows:
 
-- **Character font finder:** synchronized character / Unicode inputs, accepting `U+1F60A`, `0x1F60A`, or bare hexadecimal `1F60A`. Adjust size, bold, italic, underline, and strikethrough. Supporting configured fonts appear first, followed by a separator and system matches. Each row renders using its own font and has a font-name copy button.
-- **Text font analysis:** enter multiline text to preview it and inspect each character's font name, source, mapping, and missing-glyph status. Font selection shares the generator's resolver; rerun the analysis after changing the configuration.
+| Menu entry | Usage |
+| --- | --- |
+| **Find fonts for a character** | Synchronized character and Unicode inputs accept `U+1F60A`, `0x1F60A`, or bare hexadecimal `1F60A`. Select a configuration page to see supporting configured fonts first, followed by system fonts; preview each face and copy its name. |
+| **Analyze text fonts** | Enter multiline text and render it with the selected page's mappings and font order. Inspect the actual rendered characters, font names, sources, mappings, and missing glyphs. |
+| **Check project glyph coverage** | Click **Scan current project** to inspect all pages, text files, and mapping replacements. Filter font usage, system fallback, missing glyphs, repeated sources, and font-source problems, or copy the report. |
+| **Check exported FNT and PNG** | Select an existing BMFont text-format `.fnt` and click **Inspect files**. Check its referenced PNGs, page/character counts, duplicate IDs, page references, atlas dimensions, glyph rectangles, and suspicious metrics. Pixel and edge-padding inspection is optional. This does not trigger an export. |
+| **Unicode character browser** | Browse common ranges, define a custom range, or jump to a code point, with up to 96 code points per page. Preview original characters using the selected page's fonts without mappings; disable system fallback to check configured coverage, and hover for the actual font. |
+| **Compare fonts** | Choose up to 8 faces from configured fonts (including mapping overrides) and system fonts. Render the same sample of up to 512 Unicode scalars with each fixed face, without mappings or fallback. Missing glyphs appear as red boxes with their code points listed. |
+
+The finder, text analysis, and comparison windows have independent size, bold, italic, underline, and strikethrough controls. Comparison synthesizes bold/italic when needed while keeping the selected face fixed. These tool styles do not change the project's `text_style`.
+
+In the browser, select a character to copy the character, its `U+XXXX` label, or a JSON escape fragment without surrounding quotes; for example, `😊` becomes `\uD83D\uDE0A`. Surrogate code units are not independent browsable characters. **Add to selected page** appends the code point to that page's `chars`, avoiding duplicate `chars` entries. It also works with `text_file` and never edits the source file; NUL, CR, and LF cannot be added. **Add / edit mapping** opens a draft that still requires **Apply mappings**. Add the source separately if it is not already in the page's character sources. Save the project to persist these configuration changes.
+
+Inspection reports are read-only snapshots of the configuration and files read by a background task. Rescan after changing the configuration, fonts, text files, or exports. Project page indices start at `0`; export inspection uses FNT page IDs. The tools do not repair files or guarantee full compatibility with the consuming application; multiple texture pages produce a Cocos compatibility warning.
+
+Export pixel inspection limits each PNG and that page's cumulative glyph-cell scan to `16 × 1024 × 1024` pixels each. Exceeding a limit skips the corresponding pixel checks and reports a note; it is not a complete pixel validation. Nontransparent cell-edge pixels are advisory: backgrounds, debug frames, or tight padding can touch edges intentionally and do not prove clipping. General previews still render per Unicode scalar, without complex-script shaping or multi-codepoint emoji composition.
 
 ## Common actions
 
@@ -230,7 +244,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Regression tests cover Unicode input, text file sources, stable export order, effect composition, preset structure, and Cocos Label layout. Python enables additional CLI text-source tests and preset validation. Tests still need the application's runtime dependencies and available fonts.
+Regression tests cover Unicode input and JSON escapes, text file sources, font fallback and mappings, project/export inspection, stable export order, effect composition, and Cocos Label layout. Python adds CLI source tests, bundled-example exports, and preset checks. Tests still need the application's runtime dependencies and available fonts.
 
 For additional checks against real exports:
 

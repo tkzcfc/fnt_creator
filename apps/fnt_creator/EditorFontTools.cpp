@@ -127,6 +127,7 @@ void Editor::drawCharacterMappings(bool& refresh)
         draft.rows = page.character_mappings;
         draft.original = key;
     }
+    if (m_focusMapping != 0) ImGui::SetNextItemOpen(true);
     if (!ImGui::CollapsingHeader(tr("单字渲染映射", "Character rendering mappings"))) return;
     ImGui::TextWrapped("%s", tr("单个源字符可渲染为多个字符，例如 A → 😊 或 Hello。字体按“映射字体 → 本页字体 → 系统”顺序逐字查找。替换文本留空时保留原字符。",
         "Render one source character as another character or several characters, e.g. A to Hello. Each rendered character uses mapping fonts, page fonts, then system fallback. Leave replacement empty to keep the source character."));
@@ -142,6 +143,13 @@ void Editor::drawCharacterMappings(bool& refresh)
         if (ImGui::SmallButton(tr("删除映射", "Remove mapping"))) removeRow = (int)i;
         ensureGlyphs(mapping.character);
         ensureGlyphs(mapping.text);
+        uint32_t focused = 0;
+        if (m_focusMapping != 0 && font_tools::singleCodepoint(mapping.character, focused) && focused == m_focusMapping)
+        {
+            ImGui::SetScrollHereY(0.3f);
+            ImGui::SetKeyboardFocusHere();
+            m_focusMapping = 0;
+        }
         draft.edited |= ImGui::InputText(tr("源字符", "Source character"), &mapping.character);
         draft.edited |= ImGui::InputText(tr("替换文本", "Replacement text"), &mapping.text);
         uint32_t cp = 0;
@@ -224,6 +232,38 @@ void Editor::drawCharacterMappings(bool& refresh)
     }
     if (!valid)
         ImGui::TextWrapped("%s", tr("每个源字符须唯一；替换文本不能包含换行。", "Each source must be one unique character; replacements must not contain line breaks."));
+}
+
+void Editor::editCharacterMapping(int pageIndex, uint32_t codepoint)
+{
+    if (pageIndex < 0 || pageIndex >= (int)m_config.pages.size() || codepoint == 0 ||
+        codepoint == '\n' || codepoint == '\r') return;
+    const auto text = font_tools::encodeUtf8(codepoint);
+    if (text.empty()) return;
+    if (!m_fontTools) m_fontTools = std::make_shared<EditorFontToolsState>();
+    const auto& page = m_config.pages[pageIndex];
+    auto& draft = m_fontTools->mappingDrafts[pageIndex];
+    const std::string key = fontSettingsKey(page);
+    if (!draft.edited && draft.original != key)
+    {
+        draft.rows = page.character_mappings;
+        draft.original = key;
+    }
+    const auto found = std::find_if(draft.rows.begin(), draft.rows.end(), [&](const auto& row) {
+        return row.character == text;
+    });
+    if (found == draft.rows.end())
+    {
+        CharacterMapping mapping;
+        mapping.character = text;
+        draft.rows.push_back(std::move(mapping));
+        draft.edited = true;
+    }
+    const bool pageChanged = m_showPage != pageIndex;
+    m_showPage = pageIndex;
+    m_section = Section::Content;
+    m_focusMapping = codepoint;
+    if (pageChanged) requestRender();
 }
 
 void Editor::drawFontTools()

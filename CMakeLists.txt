@@ -215,6 +215,32 @@ if(FNT_CREATOR_BUILD_TESTS)
     add_test(NAME font_tools COMMAND fnt_font_tools_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
 
+    add_executable(fnt_extra_tools_tests tools/test_extra_tools.cpp)
+    target_include_directories(fnt_extra_tools_tests PRIVATE apps/fnt_creator)
+    if(MSVC)
+        target_compile_options(fnt_extra_tools_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME extra_tools COMMAND fnt_extra_tools_tests)
+
+    add_executable(fnt_project_diagnostics_tests
+        tools/test_project_diagnostics.cpp
+        apps/fnt_creator/ProjectDiagnostics.cpp
+        apps/fnt_creator/FontResolver.cpp
+        apps/fnt_creator/TextSource.cpp
+        apps/fnt_creator/Utils.cpp
+        apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/Clock.cpp
+        3rd/glad/src/glad.c
+    )
+    target_include_directories(fnt_project_diagnostics_tests PRIVATE
+        apps/fnt_creator 3rd/glad/include)
+    target_link_libraries(fnt_project_diagnostics_tests PRIVATE glfw skia)
+    if(MSVC)
+        target_compile_options(fnt_project_diagnostics_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME project_diagnostics COMMAND fnt_project_diagnostics_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME text_source_cli

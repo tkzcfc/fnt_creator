@@ -144,8 +144,13 @@ void Editor::drawPreviewWindow()
                 if (selected) ImGui::PopStyleColor();
             }
         }
-        ImGui::TextWrapped("%s", tr("锚点改变时 Label 位置保持 (0,0)。也可拖动画布中的黄色十字，或按住 Alt 拖动文字来调整锚点。\n数值可用 Ctrl+点击输入，包括 0～1 之外的值。",
+        // An auto-sized popup has no usable content width on its first frame.
+        // Measure the help text at a fixed width so its initial height does not
+        // push the popup to the top of the viewport before it shrinks again.
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fontSize * 24);
+        ImGui::TextUnformatted(tr("锚点改变时 Label 位置保持 (0,0)。也可拖动画布中的黄色十字，或按住 Alt 拖动文字来调整锚点。\n数值可用 Ctrl+点击输入，包括 0～1 之外的值。",
             "Label position stays at (0,0) when its anchor changes. Drag the yellow cross, or Alt-drag the text.\nCtrl-click a value to enter anchors outside 0-1."));
+        ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
     sameLineIfFits(tr("选项…", "Options..."));

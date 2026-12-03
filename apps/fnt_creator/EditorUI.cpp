@@ -722,8 +722,12 @@ void Editor::drawTextSection(bool& refresh)
 
     if (page.text_file.empty())
     {
-        ensureGlyphs(page.text);
-        refresh |= ImGui::InputTextMultiline("##text", &page.text, ImVec2(-FLT_MIN, fontSize * 6.0f));
+        const bool textChanged = ImGui::InputTextMultiline("##text", &page.text, ImVec2(-FLT_MIN, fontSize * 6.0f));
+        refresh |= textChanged;
+        // Scanning the entire buffer every frame makes large text sources slow to edit.
+        // Newly entered glyphs can be added after the widget has reported a change.
+        if (textChanged)
+            ensureGlyphs(page.text);
     }
     else
     {
@@ -903,6 +907,12 @@ void Editor::drawAtlasSettingsSection(bool& refresh)
                "Use power-of-two atlas sizes. This is the power_of_two field.");
     refresh |= ImGui::InputInt(tr("最大宽度", "Max width"), &m_config.max_width, 256, 1024);
     helpMarker("图集最大宽度（像素）。小于等于 0 时按 2048 处理。", "Maximum atlas width in pixels; 2048 when <= 0.");
+    refresh |= ImGui::InputInt(tr("最大高度", "Max height"), &m_config.max_height, 256, 1024);
+    helpMarker("图集最大高度（像素），默认 4096。取 2 的幂后超限也会停止生成，不回退到 CPU。小于等于 0 时使用默认值。",
+               "Maximum atlas height in pixels, 4096 by default. Oversized atlases are rejected after power-of-two rounding, without CPU fallback. Values <= 0 use the default.");
+    refresh |= ImGui::InputInt(tr("单页内存上限 (MiB)", "Memory limit per page (MiB)"), &m_config.max_memory_mb, 16, 64);
+    helpMarker("单页 RGBA8 原始像素内存上限，默认 64 MiB，不含渲染临时内存。预览和导出都会在分配图集前检查；小于等于 0 时使用默认值。",
+               "Maximum raw RGBA8 pixel memory per page, 64 MiB by default, excluding rendering overhead. Checked before atlas allocation for preview and export; values <= 0 use the default.");
 }
 
 void Editor::drawAdvancedSection(bool& refresh, bool& styleRefresh)

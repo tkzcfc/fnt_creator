@@ -62,6 +62,8 @@ private:
 
 	bool initPageData(const GenerateConfig& config, FntPage& page, int pageIndex);
 
+	bool validatePageSize(const GenerateConfig& config, const FntPage& page);
+
 	bool drawPage(const GenerateConfig& config, FntPage& page);
 
 	bool saveBitmapToFile(const std::string& filename, SkBitmap& bitmap);
@@ -80,6 +82,8 @@ private:
 	std::vector<std::string> m_failedFonts;
 	std::vector<TextFileInfo> m_textFiles;
 	std::string m_lastError;
+	// 在创建生成器的 GL 线程查询，CPU 工作线程也能在分配前检查设备上限。
+	int m_maxTextureSize = 0;
 
 	// 上次匹配字体的参数和结果（m_fntInfo.pages 中每页的 glyphs 和对应的配置页下标）
 	std::string m_matchKey;

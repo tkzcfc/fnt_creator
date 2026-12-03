@@ -77,6 +77,10 @@ void normalizeConfig(GenerateConfig& config)
 {
     if (config.max_width <= 0)
         config.max_width = 2048;
+    if (config.max_height <= 0)
+        config.max_height = GenerateConfig{}.max_height;
+    if (config.max_memory_mb <= 0)
+        config.max_memory_mb = GenerateConfig{}.max_memory_mb;
 
     config.spacing_glyph_x = std::max(config.spacing_glyph_x, 0);
     config.spacing_glyph_y = std::max(config.spacing_glyph_y, 0);
@@ -120,6 +124,8 @@ void applyRecommendedSettings(GenerateConfig& config, RecommendedGroup group, in
         config.padding_left = config.padding_right = 0;
         config.power_of_two = true;
         config.max_width = 2048;
+        config.max_height = defaults.max_height;
+        config.max_memory_mb = defaults.max_memory_mb;
         break;
     case RecommendedGroup::Advanced:
         config.text_style.outline_thickness_render_scale = 2.0f;

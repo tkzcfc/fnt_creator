@@ -15,6 +15,7 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <cmath>
 #include <set>
@@ -33,6 +34,10 @@ FntGen::FntGen()
     // 没有可用的 OpenGL 上下文时（例如无显示器的 Linux 服务器）只使用 CPU 渲染
     if (glfwGetCurrentContext() == nullptr)
         return;
+
+    GLint maxTextureSize = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+    m_maxTextureSize = maxTextureSize;
 
 #if defined(SK_ASSUME_GL_ES) && SK_ASSUME_GL_ES
     // 部分预编译 Skia 仅支持 GLES。桌面 OpenGL 可能创建出非空 context，
@@ -157,7 +162,8 @@ bool FntGen::run(const GenerateConfig& inputConfig, const std::filesystem::path&
         // 生成图片
         if (!draw(config))
         {
-            m_lastError = "Failed to render font atlas; see console output";
+            if (m_lastError.empty())
+                m_lastError = "Failed to render font atlas; see console output";
             break;
         }
 
@@ -338,13 +344,15 @@ void FntGen::computeLineMetrics(const GenerateConfig& config)
 
 bool FntGen::draw(const GenerateConfig& config)
 {
-    // 先检查所有待导出的页面，避免后面的页超宽时已经写出前面的图片。
+    // 先排版并检查所有待导出的页面，超限时不能分配位图、纹理或写出部分文件。
     for (size_t i = 0; i < m_fntInfo.pages.size(); ++i)
     {
         auto& page = m_fntInfo.pages[i];
         if (m_isEditorMode && m_editorShowPageIndex != page.configIndex)
             continue;
         if (!initPageData(config, page, (int)i))
+            return false;
+        if (!validatePageSize(config, page))
             return false;
     }
     for (auto& page : m_fntInfo.pages)
@@ -432,8 +440,10 @@ bool FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
     const int minWidth = getMinWidth(page, config);
     if (minWidth > widthLimit)
     {
-        std::cerr << "Page " << page.configIndex << " requires a glyph cell plus atlas padding of "
-                  << minWidth << "px, exceeding the usable max_width " << widthLimit << "px" << std::endl;
+        m_lastError = stringFormat("Page %d requires a glyph cell plus atlas padding of %dpx, "
+            "exceeding the usable max_width %dpx. Reduce the font size, effects or padding.",
+            page.configIndex, minWidth, widthLimit);
+        std::cerr << m_lastError << std::endl;
         return false;
     }
 
@@ -450,25 +460,42 @@ bool FntGen::initPageData(const GenerateConfig& config, FntPage& page, int pageI
     return true;
 }
 
+bool FntGen::validatePageSize(const GenerateConfig& config, const FntPage& page)
+{
+    auto reject = [&](const std::string& reason)
+    {
+        const double memoryMiB = static_cast<double>(page.width) * page.height * 4 / (1024 * 1024);
+        m_lastError = stringFormat("Page %d atlas %dx%d (%.2f MiB RGBA8) rejected: %s. "
+            "Reduce the character set, font size, effects or padding, or split the font into smaller resources.",
+            page.configIndex, page.width, page.height, memoryMiB, reason.c_str());
+        std::cerr << m_lastError << std::endl;
+        return false;
+    };
+
+    if (page.width <= 0 || page.height <= 0)
+        return reject("invalid atlas dimensions");
+    if (page.width > config.max_width || page.height > config.max_height)
+        return reject(stringFormat("exceeds configured size limit %dx%d (max_width/max_height)",
+            config.max_width, config.max_height));
+
+    // 使用 64 位算术，检查时还没有分配任何图集像素。
+    const uint64_t bytes = static_cast<uint64_t>(page.width) * page.height * 4;
+    const uint64_t budget = static_cast<uint64_t>(config.max_memory_mb) * 1024 * 1024;
+    if (bytes > budget)
+        return reject(stringFormat("exceeds configured per-page memory limit %d MiB (max_memory_mb)",
+            config.max_memory_mb));
+
+    // 即使选择 CPU 渲染，也不能绕过已知设备的纹理尺寸限制。
+    // 无 GL 上下文的命令行生成仍受上面的项目尺寸和内存预算约束。
+    if (m_maxTextureSize > 0 && (page.width > m_maxTextureSize || page.height > m_maxTextureSize))
+        return reject(stringFormat("exceeds device texture size limit %dx%d; CPU fallback cannot bypass this limit",
+            m_maxTextureSize, m_maxTextureSize));
+    return true;
+}
+
 bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
 {
-    bool useGPU = supportGPU();
-
-    if (useGPU && config.use_gpu)
-    {
-        // 查询最大纹理尺寸
-        GLint maxTextureSize = 0;
-        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
-        if (page.width > maxTextureSize || page.height > maxTextureSize)
-        {
-            printf("The required size(%dx%d) exceeds the maximum texture size supported by the device : %dx%d, using CPU rendering", page.width, page.height, maxTextureSize, maxTextureSize);
-            useGPU = false;
-        }
-    }
-    else
-    {
-        useGPU = false;
-    }
+    bool useGPU = supportGPU() && config.use_gpu;
 
     // 使用GPU渲染
     if (useGPU)
@@ -582,7 +609,7 @@ bool FntGen::drawPage(const GenerateConfig& config, FntPage& page)
             m_pageRenderOpenglData.width = page.width;
             m_pageRenderOpenglData.height = page.height;
 
-            size_t dataSize = page.width * page.height * 4;
+            size_t dataSize = static_cast<size_t>(page.width) * page.height * 4;
             m_pageRenderOpenglData.pixels.resize(dataSize);
             std::memcpy(&m_pageRenderOpenglData.pixels[0], pixels, dataSize);
         }

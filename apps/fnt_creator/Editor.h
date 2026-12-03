@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <filesystem>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
@@ -20,6 +21,8 @@
 
 struct GLFWwindow;
 struct EditorFontToolsState;
+struct EditorDiagnosticsState;
+namespace editor_extra_tools { class Windows; }
 
 // 预设文件只保存 text_style；读取时也只用 text_style（可以直接用完整的配置文件当预设）
 struct PresetFile
@@ -52,6 +55,8 @@ public:
 	void onDropFiles(int count, const char** paths);
 
 private:
+	struct RenderCompletion;
+
 	// ---- 界面字体和语言 (Editor.cpp) ----
 
 	void setupFonts(float contentScale);
@@ -72,9 +77,7 @@ private:
 	void requestRender();
 	void fntRender();
 	void startRender();
-	void finishRender(bool ok, double seconds);
-	// 把生成结果（纹理和字形数据）取到编辑器里
-	void takeRenderResult();
+	void finishRender(RenderCompletion&& completion, double seconds);
 
 	// ---- 文件 (Editor.cpp) ----
 
@@ -111,6 +114,9 @@ private:
 	void drawCharacterMappings(bool& refresh);
 	void drawFontTools();
 	void clearFontTools();
+	void editCharacterMapping(int pageIndex, uint32_t codepoint);
+	void drawAdditionalTools();
+	void clearAdditionalTools();
 	void drawStyleSection(bool& refresh);
 	void drawLayoutSection(bool& refresh);
 	void drawAtlasSettingsSection(bool& refresh);
@@ -155,23 +161,9 @@ private:
 	std::set<unsigned int> m_extraGlyphs;
 	bool m_fontRebuildPending = false;
 
-	// 生成：编辑模式只生成当前显示的页
-	std::unique_ptr<FntGen> m_gen;
-	int m_showPage = 0;
-	int m_renderingPage = 0;
-	bool m_needReRender = true;
-	bool m_fntRenderBusy = false;
-	async::task<bool> m_fntRenderTask;
-	double m_lastChangeTime = 0.0;
-	double m_renderStartTime = 0.0;
-	double m_lastRenderStartTime = -1.0;
-	double m_lastRenderSeconds = 0.0;
-
-	// 最近一次生成的结果（主线程拷贝，后台线程生成时也可以安全读取）
 	using PreviewGlyph = label_preview::Glyph;
 	struct RenderResult
 	{
-		// 图集里有字
 		bool valid = false;
 		bool usedGPU = false;
 		int page = 0;
@@ -183,6 +175,38 @@ private:
 		std::vector<std::string> failedFonts;
 		std::vector<TextFileInfo> textFiles;
 	};
+	struct RenderCompletion
+	{
+		uint64_t revision = 0;
+		bool ok = false;
+		bool usedGPU = false;
+		int page = 0;
+		int width = 0;
+		int height = 0;
+		int lineHeight = 0;
+		int base = 0;
+		uint32_t textureId = 0;
+		std::vector<uint8_t> pixels;
+		std::unordered_map<uint32_t, PreviewGlyph> glyphs;
+		std::vector<std::string> failedFonts;
+		std::vector<TextFileInfo> textFiles;
+		std::string error;
+	};
+
+	// 生成：编辑模式只生成当前显示的页
+	GLFWwindow* m_renderContextWindow = nullptr;
+	bool m_gpuAvailable = false;
+	int m_showPage = 0;
+	bool m_needReRender = true;
+	bool m_fntRenderBusy = false;
+	uint64_t m_renderRevision = 0;
+	uint64_t m_renderingRevision = 0;
+	async::task<RenderCompletion> m_fntRenderTask;
+	double m_lastChangeTime = 0.0;
+	double m_renderStartTime = 0.0;
+	double m_lastRenderStartTime = -1.0;
+	double m_lastRenderSeconds = 0.0;
+
 	RenderResult m_result;
 	std::unique_ptr<Texture> m_texture;
 
@@ -243,4 +267,11 @@ private:
 	bool m_showFontFinder = false;
 	bool m_showFontAnalysis = false;
 	std::shared_ptr<EditorFontToolsState> m_fontTools;
+	uint32_t m_focusMapping = 0;
+	bool m_showProjectDiagnostics = false;
+	bool m_showExportDiagnostics = false;
+	bool m_showUnicodeBrowser = false;
+	bool m_showFontComparison = false;
+	std::shared_ptr<EditorDiagnosticsState> m_diagnostics;
+	std::shared_ptr<editor_extra_tools::Windows> m_extraTools;
 };

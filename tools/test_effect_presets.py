@@ -151,13 +151,14 @@ class PresetValidationTests(unittest.TestCase):
         example = json.loads((ROOT / 'example' / 'config.json').read_text(encoding='utf-8'))
         self.assertEqual(example.get('schema_version'), 1)
 
-    def test_new_presets_have_transparent_backgrounds_and_safe_blending(self):
+    def test_new_presets_have_expected_backgrounds_and_safe_blending(self):
         presets = load_presets()
         for name in ADDED_PRESETS:
             with self.subTest(preset=name):
                 style = presets[name]
                 self.assertTrue(40 <= style['font_size'] <= 64)
-                self.assertEqual(style['background_color'], '#00000000')
+                background = '#CE626232' if name == '赛博霓虹' else '#00000000'
+                self.assertEqual(style['background_color'], background)
                 self.assertEqual(style['blend_mode'], 'SrcOver')
                 self.assertEqual(style['outline_blend_mode'], 'SrcOver')
                 for shadow in style['shadows'] + style['outline_shadows']:
@@ -221,7 +222,10 @@ class PresetRenderTests(unittest.TestCase):
                     width, height, rows = read_png(base.parent / pages[0])
                     self.assertEqual((width, height), (common['scaleW'], common['scaleH']))
                     self.assertGreater(width * height, 0)
-                    selector = argparse.Namespace(alpha=0, color=None, tol=0)
+                    # Ignore the atlas background when measuring glyph ink.
+                    background = style.get('background_color') or '#00000000'
+                    background_alpha = int(background[7:9], 16) if len(background) == 9 else 255
+                    selector = argparse.Namespace(alpha=background_alpha, color=None, tol=0)
                     for char_id, glyph in chars.items():
                         self.assertLessEqual(glyph['x'] + glyph['width'], width)
                         self.assertLessEqual(glyph['y'] + glyph['height'], height)
@@ -231,7 +235,7 @@ class PresetRenderTests(unittest.TestCase):
                             continue
                         self.assertIsNotNone(box, f'{name}: {chr(char_id)} has no visible pixels')
                         left, top, right, bottom = box
-                        # Every glyph needs a transparent margin so texture sampling cannot clip it.
+                        # Every glyph needs a background-only margin so texture sampling cannot clip it.
                         self.assertGreater(left, 0)
                         self.assertGreater(top, 0)
                         self.assertLess(right, glyph['width'])

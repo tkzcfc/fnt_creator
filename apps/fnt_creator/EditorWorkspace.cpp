@@ -1,4 +1,4 @@
-// 应用外壳、功能导航和工作区。项目参数控件在 EditorUI.cpp。
+﻿// 应用外壳、功能导航和工作区。项目参数控件在 EditorUI.cpp。
 #include "Editor.h"
 #include "Utils.h"
 
@@ -276,6 +276,7 @@ void Editor::imguiDraw()
     drawSaveAsPopup();
     ImGui::End();
     drawFontTools();
+    drawAdditionalTools();
     if (m_preferencesChanged && !ImGui::IsAnyItemActive())
         savePreferences();
 }
@@ -330,6 +331,12 @@ void Editor::drawApplicationHeader()
         {
             ImGui::MenuItem(tr("查找字符字体", "Find fonts for a character"), nullptr, &m_showFontFinder);
             ImGui::MenuItem(tr("文本字体分析", "Analyze text fonts"), nullptr, &m_showFontAnalysis);
+            ImGui::Separator();
+            ImGui::MenuItem(tr("项目缺字检查", "Check project glyph coverage"), nullptr, &m_showProjectDiagnostics);
+            ImGui::MenuItem(tr("导出检查", "Check exported FNT and PNG"), nullptr, &m_showExportDiagnostics);
+            ImGui::Separator();
+            ImGui::MenuItem(tr("Unicode 字符浏览器", "Unicode character browser"), nullptr, &m_showUnicodeBrowser);
+            ImGui::MenuItem(tr("多字体对比", "Compare fonts"), nullptr, &m_showFontComparison);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("设置###settings_menu", "Settings###settings_menu")))
@@ -370,7 +377,7 @@ void Editor::drawApplicationHeader()
 
 void Editor::drawRenderSelector()
 {
-    const bool gpuAvailable = m_gen && m_gen->supportGPU();
+    const bool gpuAvailable = m_gpuAvailable;
     if (ImGui::MenuItem("CPU", nullptr, !m_config.use_gpu) && m_config.use_gpu)
     {
         m_config.use_gpu = false;
