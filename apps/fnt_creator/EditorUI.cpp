@@ -778,9 +778,9 @@ void Editor::drawFontSection(bool& refresh)
     const float fontSize = ImGui::GetFontSize();
 
     ImGui::TextUnformatted(tr("字体", "Fonts"));
-    helpMarker("字体文件路径或已安装的字体名。每个字按顺序使用第一个包含它的字体，都没有时使用系统字体。也可以把 ttf / otf / ttc 文件拖进窗口，加到当前页。",
-               "Font file paths or installed font names. Each character uses the first font that contains it, then a system font. "
-               "You can also drop ttf / otf / ttc files onto the window.");
+    helpMarker("字体文件路径、已安装的字体名、目录（如 fonts/，递归读取字体），或文件通配符（如 fonts/*.ttf，单层匹配）。相对路径基于配置目录。每个字依次尝试所列字体，最后回退到系统字体。也可以拖入字体文件。",
+               "Font file paths, installed families, directories (fonts/, recursive), or file globs (fonts/*.ttf, one directory). "
+               "Relative paths use the configuration directory. Fonts are tried in order, then system fallback. You can also drop font files here.");
 
     if (fonts.empty())
         ImGui::TextDisabled("%s", tr("（没有字体，全部使用系统字体）", "(no fonts, system fonts are used)"));
@@ -839,6 +839,9 @@ void Editor::drawFontSection(bool& refresh)
         m_newFontPath.clear();
         refresh = true;
     }
+    ImGui::Spacing();
+    ImGui::Separator();
+    drawCharacterMappings(refresh);
 }
 
 void Editor::drawLayoutSection(bool& refresh)

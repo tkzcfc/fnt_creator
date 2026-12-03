@@ -286,6 +286,23 @@ void computeGlyphLayerBounds(GlyphInfo& glyphInfo, const GlyphPaints& paints)
     if (glyphInfo.metricsBounds.isEmpty())
         return;
 
+    // Mapped strings remain one exported glyph, but each rendered scalar has its own font.
+    if (!glyphInfo.runs.empty())
+    {
+        for (const auto& run : glyphInfo.runs)
+        {
+            if (!run.font.getTypeface()) continue;
+            auto scalar = getGlyphInfo(run.font, run.codepoint);
+            computeGlyphLayerBounds(scalar, paints);
+            if (!scalar.glyphBounds.isEmpty()) glyphInfo.glyphBounds.join(scalar.glyphBounds.makeOffset(run.x, 0));
+            if (!scalar.outlineBounds.isEmpty()) glyphInfo.outlineBounds.join(scalar.outlineBounds.makeOffset(run.x, 0));
+            if (!scalar.effectBounds.isEmpty()) glyphInfo.effectBounds.join(scalar.effectBounds.makeOffset(run.x, 0));
+        }
+        if (!glyphInfo.effectBounds.isEmpty())
+            glyphInfo.contentBox = glyphInfo.effectBounds.makeOutset(1, 1).roundOut();
+        return;
+    }
+
     // 每个图层的范围取两者的并集：
     //   1. 由字形轮廓（SkFont::getPath）算出的范围
     //   2. skia 实际光栅化出的字形 mask 的范围（SkFont::getBounds，传入画笔时包含描边）。

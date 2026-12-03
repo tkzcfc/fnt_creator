@@ -1,0 +1,48 @@
+{
+    "schema_version": 1,
+    "output_file": "02-character-mappings.fnt",
+    "auto_spacing": true,
+    "auto_line_height": true,
+    "power_of_two": false,
+    "max_width": 1024,
+    "text_style": {
+        "font_size": 40,
+        "color": "#FFFFFFFF",
+        "outline_thickness": 1,
+        "outline_color": "#153552FF"
+    },
+    "pages": [
+        {
+            "text": "ABC😊0123456789+-",
+            "fonts": [
+                "montserrat_bold.ttf"
+            ],
+            "character_mappings": [
+                {
+                    "character": "A",
+                    "text": "Hello",
+                    "fonts": [
+                        "./*.ttf"
+                    ]
+                },
+                {
+                    "character": "B",
+                    "text": "OK"
+                },
+                {
+                    "character": "C",
+                    "fonts": [
+                        "./"
+                    ]
+                },
+                {
+                    "character": "😊",
+                    "text": ":)",
+                    "fonts": [
+                        "montserrat_bold.ttf"
+                    ]
+                }
+            ]
+        }
+    ]
+}

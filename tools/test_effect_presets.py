@@ -147,6 +147,10 @@ class PresetValidationTests(unittest.TestCase):
     def test_all_shipped_presets(self):
         self.assertTrue(load_presets())
 
+    def test_example_uses_current_config_schema(self):
+        example = json.loads((ROOT / 'example' / 'config.json').read_text(encoding='utf-8'))
+        self.assertEqual(example.get('schema_version'), 1)
+
     def test_new_presets_have_transparent_backgrounds_and_safe_blending(self):
         presets = load_presets()
         for name in ADDED_PRESETS:
@@ -197,6 +201,7 @@ class PresetRenderTests(unittest.TestCase):
                 with self.subTest(preset=name):
                     base = Path(tmp) / str(index)
                     config = {
+                        'schema_version': 1,
                         'use_gpu': False, 'power_of_two': False, 'max_width': 2048,
                         'auto_spacing': True, 'auto_line_height': True,
                         'output_file': str(base.with_suffix('.fnt')),

@@ -50,10 +50,10 @@ public:
 
 private:
 
-	void matchFont(const GenerateConfig& config);
+	bool matchFont(const GenerateConfig& config, const std::filesystem::path& baseDir);
 
 	// 影响字体匹配结果的参数，相同时 run 跳过 matchFont，直接复用上次匹配到的字
-	std::string makeMatchKey(const GenerateConfig& config) const;
+	std::string makeMatchKey(const GenerateConfig& config, const std::filesystem::path& baseDir) const;
 
 	// 计算所有页字形的图层边界，并根据字体及可选的特效范围计算 base 和 lineHeight
 	void computeLineMetrics(const GenerateConfig& config);

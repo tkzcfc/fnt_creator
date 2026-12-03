@@ -13,7 +13,8 @@ A bitmap font editor with live previews. Export fonts and text effects as **BMFo
 - **Live editing:** atlas and typeset previews with zoom, pan, resizable panels, and separate viewing modes.
 - **Text effects:** 26 built-in presets, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus individual controls for layered effects.
 - **Character sources:** enter text directly or read a UTF-8 file; remove duplicates while preserving first-occurrence order, including CJK and other Unicode characters.
-- **Font fallback:** configure an ordered font list per page, or drop TTF, OTF, and TTC files into the editor.
+- **Font fallback and character mappings:** ordered font files, family names, or directories; override replacement text and fallback fonts for individual characters.
+- **Font inspection tools:** preview fonts supporting a character, or inspect the actual font used for each character in a text sample.
 - **Layout inspection:** preview Cocos2d-x Label coordinates, content bounds, anchors, character spacing, and explicit line breaks.
 - **Shared workflow:** use the same JSON project in the editor and CLI, with transparent backgrounds, automatic spacing, and CPU / GPU rendering.
 
@@ -34,7 +35,7 @@ fnt_creator config.json --gui
 
 Use **File → Save** (`Ctrl / Cmd + S`) to save the editable JSON project, or **Save as** (`Ctrl / Cmd + Shift + S`) to choose a new path. Saving normalizes the JSON and removes unknown fields.
 
-### One basic example
+### Example projects
 
 [example/config.json](example/config.json) demonstrates **40px white text, a transparent background, one font, and one page**, using the included `montserrat_bold.ttf`. After building from source, run this from the repository directory:
 
@@ -45,7 +46,24 @@ cd example
 
 On Windows, use `..\build\Bin\Release\fnt_creator.exe config.json --gui`.
 
-Effects are available directly in the editor rather than as separate example projects. Their source files live in [resources/presets/](resources/presets/). The build copies them to `presets/` next to the executable; include that directory when distributing the application.
+There are 10 configurations: the minimal basic example, eight focused feature examples, and one comprehensive reference:
+
+| Configuration | Demonstrates |
+| --- | --- |
+| [config.json](example/config.json) | Plain white text, transparent background, one font and one page |
+| [01-font-sources.json](example/01-font-sources.json) | Font files, recursive directories, and wildcard patterns |
+| [02-character-mappings.json](example/02-character-mappings.json) | Character substitutions, multiple-character replacements, and priority fonts |
+| [03-text-file.json](example/03-text-file.json) | UTF-8 text files and additional Unicode codepoints |
+| [04-text-effects.json](example/04-text-effects.json) | Fill and outline gradients, layered shadows and glow, bold and italic |
+| [05-layout-debug.json](example/05-layout-debug.json) | Fixed-width digits, spacing, padding, and debug bounds |
+| [06-unicode-fallback.json](example/06-unicode-fallback.json) | System font fallback and CJK / emoji coverage checks |
+| [07-multiple-pages.json](example/07-multiple-pages.json) | Two pages with nonoverlapping character sets |
+| [08-unicode-escapes.json](example/08-unicode-escapes.json) | JSON `\uXXXX` string escapes, including surrogate pairs for emoji |
+| [99-all-features.json](example/99-all-features.json) | A comprehensive reference with every configuration field explicitly set |
+
+See the [example guide (Chinese)](example/README.md) for commands, output filenames, and individual notes. CJK and emoji glyphs depend on installed fonts. The multipage examples demonstrate configuration features and are outside the current Cocos compatibility target.
+
+Built-in effects can also be selected directly in the editor. Their source files live in [resources/presets/](resources/presets/). The build copies them to `presets/` next to the executable; include that directory when distributing the application.
 
 ### Generate from the command line
 
@@ -63,6 +81,7 @@ First create a UTF-8 file containing your characters, such as `texts/characters.
 
 ```json
 {
+    "schema_version": 1,
     "output_file": "out.fnt",
     "text_style": {
         "font_size": 40,
@@ -88,11 +107,41 @@ First create a UTF-8 file containing your characters, such as `texts/characters.
 | Path | Resolved relative to |
 | --- | --- |
 | `pages[].text_file` | The configuration directory, or the working directory for an unsaved project |
-| Font files in `pages[].fonts` | The application's working directory |
+| Files, directories, and patterns in page / mapping `fonts` | The configuration directory first; the working directory is tried if the relative source does not exist, for older projects |
 | `output_file` in the editor | The configuration directory |
 | `output_file` in the CLI | The application's working directory |
 
-Use absolute paths if the launch directory is uncertain. When saving a project into another directory, the editor rebases relative `text_file` paths to keep pointing to the original source. Font paths continue to follow the rule above.
+Use absolute paths if the launch directory is uncertain. When saving a project into another directory, the editor rebases relative text and font source paths to keep pointing to the same files. System family names are not treated as paths.
+
+## Character mappings and font directories
+
+Edit mappings under **Content & fonts**, or add `character_mappings` to a page:
+
+```json
+{
+    "text": "ABCD",
+    "fonts": ["fonts/", "Arial"],
+    "character_mappings": [
+        {"character": "A", "text": "😊", "fonts": ["Noto Color Emoji", "emoji/"]},
+        {"character": "B", "text": "Hello", "fonts": ["heading.ttf"]},
+        {"character": "C", "fonts": ["special/*.otf"]}
+    ]
+}
+```
+
+- `character` must be one Unicode scalar, including supplementary-plane emoji, and must be unique within its page. The source must still occur in the page's `text`, `text_file`, or `chars`.
+- A nonempty `text` replaces the rendered content. Omit it or leave it empty to override only the fonts. Replacement text may contain multiple scalars, but no line breaks. Mappings do not apply recursively.
+- Each replacement character tries **mapping fonts → page fonts → system fallback**. A replacement may therefore use several fonts. Missing replacement glyphs fail generation instead of silently producing an incomplete substitution.
+- BMFont retains the source character ID: `B → Hello` exports one `id=66` cell, with the advance and effect bounds of the entire replacement. Rendering `B` in the consuming application displays that cell.
+- `fonts/` (a trailing slash is optional) recursively loads `.ttf`, `.otf`, `.ttc`, and `.otc` files in sorted path order, expanded at that position in the list. `fonts/*.ttf` or `fonts/Name?.otf` matches only that directory; `*` and `?` are supported, `**` is not. List order determines priority.
+- Rendering is per Unicode scalar; complex-script shaping and multi-codepoint emoji composition are not performed.
+
+## Font tools
+
+The top **Tools** menu opens two windows, each with a configuration page selector:
+
+- **Character font finder:** synchronized character / Unicode inputs, accepting `U+1F60A`, `0x1F60A`, or bare hexadecimal `1F60A`. Adjust size, bold, italic, underline, and strikethrough. Supporting configured fonts appear first, followed by a separator and system matches. Each row renders using its own font and has a font-name copy button.
+- **Text font analysis:** enter multiline text to preview it and inspect each character's font name, source, mapping, and missing-glyph status. Font selection shares the generator's resolver; rerun the analysis after changing the configuration.
 
 ## Common actions
 
@@ -117,11 +166,13 @@ Omitted JSON fields use defaults. Start with the basic example or a project save
 
 | Field | Purpose |
 | --- | --- |
+| `schema_version` | Project JSON schema version; the current value is `1`, and other explicit versions are rejected |
 | `output_file` | Required target `.fnt` path; a `.png` with the same base name is also generated |
 | `text_style` | Font size, fill, gradients, outlines, shadows, and blend modes; colors use `#RRGGBBAA` |
 | `pages[].text` / `text_file` | Inline text / external character source |
 | `pages[].chars` | Additional Unicode codepoints; `[8364]` adds `€`, for example |
 | `pages[].fonts` | Font paths or names, tried in order before system fallback |
+| `pages[].character_mappings` | Per-character replacement text and priority fonts: `character`, `text`, and `fonts` |
 | `pages[].fixed_width_alignment` | Use the largest advance on the page for all glyphs; useful for digits |
 | `auto_spacing` / `auto_line_height` | Include effect extents in advances / line height; enabled in new projects and the example, disabled when absent from legacy configs |
 | `glyph_padding_xadvance` / `line_spacing` | Additional character / line spacing; may be negative |
@@ -130,8 +181,8 @@ Omitted JSON fields use defaults. Start with the basic example or a project save
 | `spacing_glyph_x` / `spacing_glyph_y` | Gaps between atlas cells; both default to 1px |
 | `padding_up/down/left/right` | Padding around the atlas |
 | `max_width` / `power_of_two` | Maximum atlas width / power-of-two dimensions |
-| `use_gpu` | Request GPU rendering, with CPU fallback |
-| `is_draw_debug` | Draw debug bounds into the atlas; disable for final exports |
+| `use_gpu` | Request GPU rendering, with CPU fallback; this setting is preserved when saving a project |
+| `is_draw_debug` and `is_debug_draw_*` | Select debug cell, glyph, and outline bounds to draw into the atlas; disable for final exports |
 
 Drawing order is outline shadows → outline → text shadows → text. `effect` / `outline_effect` support `linear_gradient`; `shadows` / `outline_shadows` support multiple layers. The built-in presets show complete `text_style` examples.
 

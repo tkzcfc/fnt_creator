@@ -18,6 +18,18 @@
 #include <set>
 #include "ajson.hpp"
 
+constexpr int CURRENT_CONFIG_SCHEMA_VERSION = 1;
+
+// A single source Unicode scalar can render a different string or use its own fonts.
+struct CharacterMapping
+{
+    std::string character;
+    // Empty means keep the source character (a fonts-only override).
+    std::string text;
+    std::vector<std::string> fonts;
+};
+AJSON(CharacterMapping, character, text, fonts);
+
 struct PageConfig
 {
     PageConfig()
@@ -32,8 +44,9 @@ struct PageConfig
     std::string text_file;
     std::vector<uint32_t> chars;
     std::vector<std::string> fonts;
+    std::vector<CharacterMapping> character_mappings;
 };
-AJSON(PageConfig, fixed_width_alignment, text, text_file, chars, fonts);
+AJSON(PageConfig, fixed_width_alignment, text, text_file, chars, fonts, character_mappings);
 
 struct Position
 {
@@ -167,6 +180,7 @@ struct GenerateConfig
 {
     GenerateConfig()
     {
+        schema_version = CURRENT_CONFIG_SCHEMA_VERSION;
         use_gpu = true;
         spacing_glyph_x = 1;
         spacing_glyph_y = 1;
@@ -196,6 +210,8 @@ struct GenerateConfig
         color_debug_draw_glyph_raw_area = "#FF0000FF";
         color_debug_draw_glyph_real_area = "#0000FFFF";
     }
+    // Version of the serialized project schema.
+    int schema_version;
     // 使用gpu渲染
     bool use_gpu;
     // 输出文件
@@ -258,6 +274,7 @@ struct GenerateConfig
 
 };
 AJSON(GenerateConfig,
+    schema_version,
     use_gpu,
     output_file,
     spacing_glyph_x,
@@ -278,14 +295,35 @@ AJSON(GenerateConfig,
     power_of_two,
     max_width,
     is_draw_debug,
+    is_debug_draw_glyph_all_area,
+    is_debug_draw_glyph_outline_thickness_area,
+    is_debug_draw_glyph_raw_area,
+    is_debug_draw_glyph_real_area,
+    color_debug_draw_glyph_all_area,
+    color_debug_draw_glyph_outline_thickness_area,
+    color_debug_draw_glyph_raw_area,
+    color_debug_draw_glyph_real_area,
     text_style,
     pages
 )
+
+// A rendered scalar within one exported glyph; x is relative to its baseline origin.
+struct GlyphRun
+{
+    char32_t codepoint = 0;
+    SkFont font;
+    SkScalar x = 0;
+    SkScalar advance = 0;
+    std::string name;
+    std::string source;
+    bool configured = false;
+};
 
 struct GlyphInfo
 {
     char32_t codepoint = 0;
     SkFont font;
+    std::vector<GlyphRun> runs;
 
     // 以下坐标都以「基线上的笔起点」为原点，x 向右、y 向下（基线以上 y < 0）
 

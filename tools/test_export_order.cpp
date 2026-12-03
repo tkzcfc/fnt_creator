@@ -63,6 +63,37 @@ namespace
         require(collectCodepoints(page).empty(), "Empty input produced characters");
     }
 
+    void checkConfigSerialization()
+    {
+        GenerateConfig original;
+        original.schema_version = CURRENT_CONFIG_SCHEMA_VERSION;
+        original.use_gpu = false;
+        original.is_draw_debug = true;
+        original.is_debug_draw_glyph_all_area = false;
+        original.is_debug_draw_glyph_outline_thickness_area = true;
+        original.is_debug_draw_glyph_raw_area = true;
+        original.is_debug_draw_glyph_real_area = false;
+        original.color_debug_draw_glyph_all_area = "#12345678";
+        original.color_debug_draw_glyph_outline_thickness_area = "#23456789";
+        original.color_debug_draw_glyph_raw_area = "#3456789A";
+        original.color_debug_draw_glyph_real_area = "#456789AB";
+
+        const std::string json = editor_io::toJsonString(original);
+        GenerateConfig reopened;
+        ajson::load_from_buff(reopened, json.c_str(), json.size());
+        require(reopened.schema_version == CURRENT_CONFIG_SCHEMA_VERSION, "JSON round trip changed schema_version");
+        require(!reopened.use_gpu, "JSON round trip dropped use_gpu");
+        require(reopened.is_draw_debug && !reopened.is_debug_draw_glyph_all_area &&
+                reopened.is_debug_draw_glyph_outline_thickness_area && reopened.is_debug_draw_glyph_raw_area &&
+                !reopened.is_debug_draw_glyph_real_area,
+                "JSON round trip dropped debug drawing options");
+        require(reopened.color_debug_draw_glyph_all_area == original.color_debug_draw_glyph_all_area &&
+                reopened.color_debug_draw_glyph_outline_thickness_area == original.color_debug_draw_glyph_outline_thickness_area &&
+                reopened.color_debug_draw_glyph_raw_area == original.color_debug_draw_glyph_raw_area &&
+                reopened.color_debug_draw_glyph_real_area == original.color_debug_draw_glyph_real_area,
+                "JSON round trip dropped debug drawing colors");
+    }
+
     GenerateConfig makeConfig(const std::string& font, const fs::path& output)
     {
         GenerateConfig config;
@@ -203,6 +234,7 @@ int main(int argc, char** argv)
     {
         require(argc == 2, "Usage: fnt_export_order_tests path/to/montserrat_bold.ttf");
         checkCollection();
+        checkConfigSerialization();
         checkExports(argv[1]);
         std::cout << "PASS: stable Unicode collection, repeated exports, cache changes, previews, JSON save/reopen and FNT order\n";
         return 0;

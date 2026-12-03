@@ -113,6 +113,14 @@ add_custom_command(TARGET ${APP_NAME} POST_BUILD
 option(FNT_CREATOR_BUILD_TESTS "Build headless editor and font regression tests" OFF)
 if(FNT_CREATOR_BUILD_TESTS)
     enable_testing()
+    # JSON Unicode decoding is independent of Skia and GUI dependencies.
+    add_executable(fnt_json_unicode_tests tools/test_json_unicode.cpp)
+    target_include_directories(fnt_json_unicode_tests PRIVATE apps/fnt_creator)
+    if(MSVC)
+        target_compile_options(fnt_json_unicode_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME json_unicode COMMAND fnt_json_unicode_tests)
+
     add_executable(fnt_unicode_tests
         tools/test_unicode_input.cpp
         apps/fnt_creator/UiFont.cpp
@@ -155,6 +163,7 @@ if(FNT_CREATOR_BUILD_TESTS)
     add_executable(fnt_export_order_tests
         tools/test_export_order.cpp
         apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/FontResolver.cpp
         apps/fnt_creator/TextSource.cpp
         apps/fnt_creator/Utils.cpp
         apps/fnt_creator/Clock.cpp
@@ -172,6 +181,7 @@ if(FNT_CREATOR_BUILD_TESTS)
     add_executable(fnt_text_source_tests
         tools/test_text_sources.cpp
         apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/FontResolver.cpp
         apps/fnt_creator/TextSource.cpp
         apps/fnt_creator/Utils.cpp
         apps/fnt_creator/Clock.cpp
@@ -186,12 +196,36 @@ if(FNT_CREATOR_BUILD_TESTS)
     add_test(NAME text_sources COMMAND fnt_text_source_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
 
+    add_executable(fnt_font_tools_tests
+        tools/test_font_tools.cpp
+        apps/fnt_creator/FontTools.cpp
+        apps/fnt_creator/FontResolver.cpp
+        apps/fnt_creator/FntGen.cpp
+        apps/fnt_creator/TextSource.cpp
+        apps/fnt_creator/Utils.cpp
+        apps/fnt_creator/Clock.cpp
+        3rd/glad/src/glad.c
+    )
+    target_include_directories(fnt_font_tools_tests PRIVATE
+        apps/fnt_creator 3rd/glad/include)
+    target_link_libraries(fnt_font_tools_tests PRIVATE glfw skia)
+    if(MSVC)
+        target_compile_options(fnt_font_tools_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME font_tools COMMAND fnt_font_tools_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/example/montserrat_bold.ttf)
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME text_source_cli
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_text_source_cli.py
                 $<TARGET_FILE:fnt_creator>)
         set_tests_properties(text_source_cli PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+        add_test(NAME examples
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_examples.py
+                $<TARGET_FILE:fnt_creator>)
+        set_tests_properties(examples PROPERTIES
+            ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 180)
         add_test(NAME effect_presets
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_effect_presets.py)
         set_tests_properties(effect_presets PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")

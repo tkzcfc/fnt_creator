@@ -1,6 +1,7 @@
 ﻿#include "FntGen.h"
 #include "Utils.h"
 #include "Clock.h"
+#include "FontResolver.h"
 
 // SK_GANESH / SK_GL 等 skia 宏由 CMake (cmake/Skia.cmake) 统一定义
 #include "include/core/SkSurface.h"
@@ -60,8 +61,20 @@ bool FntGen::run(const GenerateConfig& inputConfig, const std::filesystem::path&
     m_textFiles.clear();
     m_lastError.clear();
     GenerateConfig config = inputConfig;
+    if (config.schema_version != CURRENT_CONFIG_SCHEMA_VERSION)
+    {
+        m_lastError = "unsupported schema_version: " + std::to_string(config.schema_version);
+        std::cerr << m_lastError << std::endl;
+        return false;
+    }
     normalizeConfig(config);
     clearPageRenderOpenglData();
+    if (!font_resolver::validateMappings(config, m_lastError))
+    {
+        m_fntInfo.pages.clear();
+        std::cerr << m_lastError << std::endl;
+        return false;
+    }
     // 先读取并验证所有来源文件，任何一页失败都不能开始写出图集，也不能使用旧缓存。
     // 解析后的 text 参与下方匹配缓存键，因此同一路径内容改变后也会重新匹配。
     if (!resolveTextFiles(config, textBaseDir, m_textFiles, m_lastError))
@@ -102,12 +115,17 @@ bool FntGen::run(const GenerateConfig& inputConfig, const std::filesystem::path&
 
         // 匹配字体。只有字、字体、字号、粗体、斜体变化时才重新匹配，
         // 其他参数变化时复用上次的结果，字形的包围盒、位置等在 initPageData 中重新计算
-        const std::string matchKey = makeMatchKey(config);
+        const std::string matchKey = makeMatchKey(config, textBaseDir);
         if (matchKey != m_matchKey)
         {
             m_fntInfo.pages.clear();
             m_failedFonts.clear();
-            matchFont(config);
+            if (!matchFont(config, textBaseDir))
+            {
+                m_fntInfo.pages.clear();
+                m_matchKey.clear();
+                return false;
+            }
             m_matchedPages = m_fntInfo.pages;
             m_matchKey = matchKey;
         }
@@ -162,7 +180,7 @@ bool FntGen::run(const GenerateConfig& inputConfig, const std::filesystem::path&
     return false;
 }
 
-std::string FntGen::makeMatchKey(const GenerateConfig& config) const
+std::string FntGen::makeMatchKey(const GenerateConfig& config, const std::filesystem::path& baseDir) const
 {
     // 字符串字段带长度前缀，避免不同内容拼出相同的 key
     std::string key = stringFormat("size=%d bold=%d italic=%d pages=%d;",
@@ -174,6 +192,28 @@ std::string FntGen::makeMatchKey(const GenerateConfig& config) const
         key += ':';
         key += value;
     };
+    append(std::filesystem::absolute(baseDir.empty() ? std::filesystem::current_path() : baseDir).generic_string());
+    // Directory membership and file versions take part in the cache key too.
+    auto appendFonts = [&](const std::vector<std::string>& sources)
+    {
+        key += "sources=" + std::to_string(sources.size()) + ";";
+        for (const auto& source : sources) append(source);
+        const auto expanded = font_resolver::expandFontSources(sources, baseDir);
+        key += "expanded=" + std::to_string(expanded.size()) + ";";
+        for (const auto& source : expanded)
+        {
+            append(source);
+            std::error_code ec;
+            const auto path = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(source.data()), source.size()));
+            if (std::filesystem::is_regular_file(path, ec))
+            {
+                const auto time = std::filesystem::last_write_time(path, ec);
+                if (!ec) append(std::to_string(time.time_since_epoch().count()));
+                const auto size = std::filesystem::file_size(path, ec);
+                if (!ec) append(std::to_string(size));
+            }
+        }
+    };
     for (auto& page : config.pages)
     {
         append(page.text);
@@ -181,111 +221,81 @@ std::string FntGen::makeMatchKey(const GenerateConfig& config) const
         for (auto c : page.chars)
             key += stringFormat(",%u", (unsigned)c);
         key += "fonts";
-        for (auto& font : page.fonts)
-            append(font);
+        appendFonts(page.fonts);
+        key += "mappings=" + std::to_string(page.character_mappings.size()) + ";";
+        for (const auto& mapping : page.character_mappings)
+        {
+            append(mapping.character);
+            append(mapping.text);
+            appendFonts(mapping.fonts);
+        }
         key += ';';
     }
     return key;
 }
 
-void FntGen::matchFont(const GenerateConfig& config)
+bool FntGen::matchFont(const GenerateConfig& config, const std::filesystem::path& baseDir)
 {
-    // 获取系统默认的字体管理器
-    sk_sp<SkFontMgr> fontMgr = SkFontMgr::RefDefault();
-    const SkFontStyle fontStyle = getFontStyle(config.text_style.is_bold, config.text_style.is_italic);
-
-    // 字体按路径（或字体名）缓存，每次 run 只加载一次；加载失败的结果也缓存，避免重复尝试
-    std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
-    auto loadTypeface = [&](const std::string& font) -> sk_sp<SkTypeface>
-    {
-        auto it = typefaceCache.find(font);
-        if (it != typefaceCache.end())
-            return it->second;
-
-        sk_sp<SkTypeface> typeface = SkTypeface::MakeFromFile(font.c_str());
-        if (!typeface)
-            typeface = SkTypeface::MakeFromName(font.c_str(), fontStyle);
-        if (!typeface)
-        {
-            std::cerr << "failed to load font: " << font << std::endl;
-            m_failedFonts.push_back(font);
-        }
-
-        typefaceCache.emplace(font, typeface);
-        return typeface;
-    };
-
-    // 多个 page 包含同一个字时只保留第一个
+    font_resolver::Resolver resolver(baseDir, config.text_style.is_bold, config.text_style.is_italic);
+    // Multiple pages containing the same source character still export only the first.
     std::set<char32_t> addedCodepoints;
-
     for (size_t i = 0; i < config.pages.size(); ++i)
     {
-        auto& pageCfg = config.pages[i];
-        const int pageIndex = (int)m_fntInfo.pages.size();
-
+        const auto& pageCfg = config.pages[i];
+        const int pageIndex = static_cast<int>(m_fntInfo.pages.size());
         std::vector<GlyphInfo> glyphs;
-        for (auto& codepoint : collectCodepoints(pageCfg))
+        // Load all page sources once even for an empty page, retaining diagnostics.
+        resolver.configuredFonts(pageCfg.fonts);
+        for (auto codepoint : collectCodepoints(pageCfg))
         {
-            if (codepoint == U'\n' || codepoint == U'\r')
+            if (codepoint == U'\n' || codepoint == U'\r') continue;
+            if (addedCodepoints.count(codepoint))
+            {
+                std::cerr << "warning: duplicate char id=" << static_cast<uint32_t>(codepoint)
+                          << " in page " << i << ", only the first one is kept" << std::endl;
                 continue;
-            if (addedCodepoints.count(codepoint) != 0)
+            }
+            GlyphInfo glyph;
+            bool complete = false;
+            try { complete = resolver.resolveGlyph(pageCfg, codepoint, config.text_style.font_size, glyph); }
+            catch (const std::exception& e)
             {
-                std::cerr << "warning: duplicate char id=" << (uint32_t)codepoint << " in page " << i << ", only the first one is kept" << std::endl;
+                m_lastError = "Page " + std::to_string(i + 1) + ": " + e.what();
+                std::cerr << m_lastError << std::endl;
+                return false;
+            }
+            if (!complete)
+            {
+                if (font_resolver::mappingFor(pageCfg, codepoint))
+                {
+                    m_lastError = "Page " + std::to_string(i + 1) + " mapped character id=" +
+                        std::to_string(static_cast<uint32_t>(codepoint)) + ": replacement contains a character without an available font";
+                    m_failedFonts = resolver.errors();
+                    std::cerr << m_lastError << std::endl;
+                    return false;
+                }
+                std::cerr << "No matching font found for character: " << static_cast<uint32_t>(codepoint) << std::endl;
                 continue;
             }
-
-            sk_sp<SkTypeface> typeface;
-            for (auto& font : pageCfg.fonts)
-            {
-                if (font.empty())
-                    continue;
-
-                auto candidate = loadTypeface(font);
-                if (candidate && candidate->unicharToGlyph((SkUnichar)codepoint) != 0)
-                {
-                    typeface = candidate;
-                    break;
-                }
-            }
-
-            if (!typeface)
-            {
-                typeface = fontMgr->matchFamilyStyleCharacter(nullptr, fontStyle, nullptr, 0, codepoint);
-
-                if (!typeface)
-                {
-                    if (codepoint != char32_t(10))
-                    {
-                        std::cerr << "No matching font found for character: " << int(codepoint) << std::endl;
-                    }
-                }
-            }
-
-            if (typeface)
-            {
-                SkFont font;
-                font.setSize(config.text_style.font_size);
-                font.setTypeface(typeface);
-
-                auto glyph = getGlyphInfo(font, codepoint);
-                glyph.page = pageIndex;
-                glyphs.push_back(glyph);
-                addedCodepoints.insert(codepoint);
-            }
+            glyph.page = pageIndex;
+            glyphs.push_back(std::move(glyph));
+            addedCodepoints.insert(codepoint);
         }
-
         if (!glyphs.empty())
         {
             m_fntInfo.pages.push_back(FntPage{
-				.fixed_width_alignment = pageCfg.fixed_width_alignment,
+                .fixed_width_alignment = pageCfg.fixed_width_alignment,
                 .width = 0,
                 .height = 0,
-                .glyphs = glyphs,
+                .glyphs = std::move(glyphs),
                 .fileName = "",
-                .configIndex = (int)i,
-                });
+                .configIndex = static_cast<int>(i),
+            });
         }
     }
+    m_failedFonts = resolver.errors();
+    for (const auto& error : m_failedFonts) std::cerr << error << std::endl;
+    return true;
 }
 
 void FntGen::computeLineMetrics(const GenerateConfig& config)
@@ -300,14 +310,19 @@ void FntGen::computeLineMetrics(const GenerateConfig& config)
     {
         for (auto& glyphInfo : page.glyphs)
         {
-            SkTypeface* typeface = glyphInfo.font.getTypeface();
-            if (typeface && visitedTypefaces.insert(typeface->uniqueID()).second)
+            auto includeMetrics = [&](const SkFont& font)
             {
-                SkFontMetrics metrics;
-                glyphInfo.font.getMetrics(&metrics);
-                maxAscent = std::max(maxAscent, -metrics.fAscent);
-                maxDescent = std::max(maxDescent, metrics.fDescent);
-            }
+                SkTypeface* typeface = font.getTypeface();
+                if (typeface && visitedTypefaces.insert(typeface->uniqueID()).second)
+                {
+                    SkFontMetrics metrics;
+                    font.getMetrics(&metrics);
+                    maxAscent = std::max(maxAscent, -metrics.fAscent);
+                    maxDescent = std::max(maxDescent, metrics.fDescent);
+                }
+            };
+            if (glyphInfo.runs.empty()) includeMetrics(glyphInfo.font);
+            else for (const auto& run : glyphInfo.runs) includeMetrics(run.font);
             computeGlyphLayerBounds(glyphInfo, paints);
             if (config.auto_line_height && !glyphInfo.effectBounds.isEmpty())
             {
@@ -621,7 +636,12 @@ void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCan
 
     auto drawGlyph = [&](const GlyphInfo& glyphInfo, SkScalar x, SkScalar y, const SkPaint& paint)
     {
-        canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, x, y, glyphInfo.font, paint);
+        if (glyphInfo.runs.empty())
+            canvas->drawSimpleText(&glyphInfo.codepoint, sizeof(glyphInfo.codepoint), SkTextEncoding::kUTF32, x, y, glyphInfo.font, paint);
+        else
+            for (const auto& run : glyphInfo.runs)
+                if (run.font.getTypeface())
+                    canvas->drawSimpleText(&run.codepoint, sizeof(run.codepoint), SkTextEncoding::kUTF32, x + run.x, y, run.font, paint);
     };
 
     // 字在图集中的位置 (x, y) 已由 layoutGlyphs 算好，这里只负责绘制

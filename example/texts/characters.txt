@@ -1,0 +1,4 @@
+FNT Creator
+Hello, world!
+Score: 0123456789
+Hello, FNT Creator!

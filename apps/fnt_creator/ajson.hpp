@@ -1405,69 +1405,55 @@ namespace ajson
 
   inline char char_to_hex(char v)
   {
-    if (v>=0 && v <= 'f')
-    {
-      v = detail::char_table()[(size_t)v];
-    }
-    else
-    {
-      v = 16;
-    }
-    return v;
+    if (v >= '0' && v <= '9') return v - '0';
+    if (v >= 'a' && v <= 'f') return v - 'a' + 10;
+    if (v >= 'A' && v <= 'F') return v - 'A' + 10;
+    return 16;
   }
 
-  inline uint64_t read_utf(const char * data, size_t)
+  inline bool read_utf(const char * data, size_t len, uint32_t& utf)
   {
-    char v = char_to_hex(*data++);
-    if (v >= 16)
-      return 0;
-    uint64_t utf = v;
-    utf <<= 4;
-    v = char_to_hex(*data++);
-    if (v >= 16)
-      return 0;
-    utf += v;
-    utf <<= 4;
-    v = char_to_hex(*data++);
-    if (v >= 16)
-      return 0;
-    utf += v;
-    utf <<= 4;
-    v = char_to_hex(*data++);
-    if (v >= 16)
-      return 0;
-    utf += v;
-    return utf;
+    if (len < 4)
+      return false;
+    utf = 0;
+    for (size_t i = 0; i < 4; ++i)
+    {
+      const char digit = char_to_hex(data[i]);
+      if (digit >= 16)
+        return false;
+      utf = (utf << 4) | static_cast<uint32_t>(digit);
+    }
+    return true;
   }
 
   template<typename string_ty>
   inline bool esacpe_utf8(string_ty& str , uint64_t utf1)
   {
+    // Only Unicode scalar values can be encoded as UTF-8. UTF-16 surrogate
+    // pairs are combined by escape_string before reaching this function.
+    if (utf1 > 0x10FFFF || (utf1 >= 0xD800 && utf1 <= 0xDFFF))
+      return false;
     if (utf1 < 0x80)
     {
       str.append(1, (char)utf1);
     }
     else if (utf1 < 0x800)
     {
-      str.append(1, (char)(0xC0 | ((utf1 >> 6) & 0xFF)));
-      str.append(1, (char)(0x80 | ((utf1 & 0x3F))));
+      str.append(1, (char)(0xC0 | (utf1 >> 6)));
+      str.append(1, (char)(0x80 | (utf1 & 0x3F)));
     }
-    else if (utf1 < 0x80000)
+    else if (utf1 < 0x10000)
     {
-      str.append(1, (char)(0xE0 | ((utf1 >> 12) & 0xFF)));
+      str.append(1, (char)(0xE0 | (utf1 >> 12)));
       str.append(1, (char)(0x80 | ((utf1 >> 6) & 0x3F)));
-      str.append(1, (char)(0x80 | ((utf1 & 0x3F))));
+      str.append(1, (char)(0x80 | (utf1 & 0x3F)));
     }
     else
     {
-      if (utf1 < 0x110000)
-      {
-        return false;
-      }
-      str.append(1, (char)(0xF0 | ((utf1 >> 18) & 0xFF)));
+      str.append(1, (char)(0xF0 | (utf1 >> 18)));
       str.append(1, (char)(0x80 | ((utf1 >> 12) & 0x3F)));
       str.append(1, (char)(0x80 | ((utf1 >> 6) & 0x3F)));
-      str.append(1, (char)(0x80 | ((utf1 & 0x3F))));
+      str.append(1, (char)(0x80 | (utf1 & 0x3F)));
     }
     return true;
   }
@@ -1487,6 +1473,8 @@ namespace ajson
       {
       case '\\':
       {
+        if (len == 0)
+          return false;
         c = *data++;
         --len;
         switch (c)
@@ -1532,14 +1520,29 @@ namespace ajson
         }
         case 'u':
         {
-          if (len < 4)
+          uint32_t utf1;
+          if (!read_utf(data, len, utf1))
             return false;
-          uint64_t uft1 = read_utf(data, len);
           data += 4;
           len -= 4;
-          if (uft1 == 0)
+          if (utf1 >= 0xD800 && utf1 <= 0xDBFF)
+          {
+            // A high surrogate must be immediately followed by a second
+            // \u escape containing a low surrogate; do not reparse output.
+            if (len < 6 || data[0] != '\\' || data[1] != 'u')
+              return false;
+            uint32_t utf2;
+            if (!read_utf(data + 2, len - 2, utf2) || utf2 < 0xDC00 || utf2 > 0xDFFF)
+              return false;
+            utf1 = 0x10000 + ((utf1 - 0xD800) << 10) + (utf2 - 0xDC00);
+            data += 6;
+            len -= 6;
+          }
+          else if (utf1 >= 0xDC00 && utf1 <= 0xDFFF)
+          {
             return false;
-          if (!esacpe_utf8(str, uft1))
+          }
+          if (!esacpe_utf8(str, utf1))
             return false;
           continue;
         }

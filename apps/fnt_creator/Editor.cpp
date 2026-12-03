@@ -219,6 +219,7 @@ int Editor::run(const GenerateConfig& config, const std::string& configPath)
     m_gen = nullptr;
     m_exportGen = nullptr;
     m_texture = nullptr;
+    clearFontTools();
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -607,15 +608,53 @@ bool Editor::saveConfigTo(const fs::path& path)
     GenerateConfig savedConfig = m_config;
     if (dirChanged)
     {
-        // 另存到其他目录时保留来源文件指向；只在保存成功后更新内存配置。
-        for (auto& page : savedConfig.pages)
+        // 另存到其他目录时保留文字和字体来源；只在保存成功后更新内存配置。
+        auto rebase = [&](std::string& value)
         {
-            if (page.text_file.empty()) continue;
-            const fs::path source = pathFromUtf8(page.text_file);
-            if (source.is_absolute()) continue;
+            if (value.empty()) return;
+            const fs::path source = pathFromUtf8(value);
+            if (source.is_absolute()) return;
             const fs::path absoluteSource = (oldDir / source).lexically_normal();
             const fs::path relativeSource = absoluteSource.lexically_relative(destination.parent_path());
-            page.text_file = pathToUtf8(relativeSource.empty() ? absoluteSource : relativeSource);
+            value = pathToUtf8(relativeSource.empty() ? absoluteSource : relativeSource);
+        };
+        auto rebaseFont = [&](std::string& value)
+        {
+            if (value.empty()) return;
+            // Family names are not paths. Existing bare filenames are paths too.
+            std::error_code fontError;
+            const fs::path source = pathFromUtf8(value);
+            if (source.is_absolute()) return;
+            const bool glob = value.find_first_of("*?") != std::string::npos;
+            const auto probe = [&](const fs::path& path) { return glob ? path.parent_path() : path; };
+            const bool configuredPathExists = fs::exists(probe(oldDir / source), fontError);
+            fontError.clear();
+            const bool legacyPathExists = fs::exists(probe(source), fontError);
+            if (value.find_first_of("/\\*?") != std::string::npos ||
+                endsWithIgnoreCase(value, ".ttf") || endsWithIgnoreCase(value, ".otf") ||
+                endsWithIgnoreCase(value, ".ttc") || endsWithIgnoreCase(value, ".otc") ||
+                configuredPathExists || legacyPathExists)
+            {
+                if (!configuredPathExists && legacyPathExists)
+                {
+                    fontError.clear();
+                    const fs::path absoluteSource = fs::absolute(source, fontError).lexically_normal();
+                    if (!fontError)
+                    {
+                        const auto relative = absoluteSource.lexically_relative(destination.parent_path());
+                        value = pathToUtf8(relative.empty() ? absoluteSource : relative);
+                        return;
+                    }
+                }
+                rebase(value);
+            }
+        };
+        for (auto& page : savedConfig.pages)
+        {
+            rebase(page.text_file);
+            for (auto& font : page.fonts) rebaseFont(font);
+            for (auto& mapping : page.character_mappings)
+                for (auto& font : mapping.fonts) rebaseFont(font);
         }
     }
     std::string error;

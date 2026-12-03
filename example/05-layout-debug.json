@@ -1,0 +1,47 @@
+{
+    "schema_version": 1,
+    "output_file": "05-layout-debug.fnt",
+    "use_gpu": false,
+    "auto_spacing": false,
+    "auto_line_height": false,
+    "line_spacing": 8,
+    "glyph_padding_xadvance": 2,
+    "glyph_padding_yadvance": 2,
+    "glyph_padding_up": 4,
+    "glyph_padding_down": 4,
+    "glyph_padding_left": 4,
+    "glyph_padding_right": 4,
+    "spacing_glyph_x": 4,
+    "spacing_glyph_y": 6,
+    "padding_up": 8,
+    "padding_down": 8,
+    "padding_left": 12,
+    "padding_right": 12,
+    "power_of_two": false,
+    "max_width": 512,
+    "is_draw_debug": true,
+    "is_debug_draw_glyph_all_area": true,
+    "is_debug_draw_glyph_outline_thickness_area": true,
+    "is_debug_draw_glyph_raw_area": true,
+    "is_debug_draw_glyph_real_area": true,
+    "color_debug_draw_glyph_all_area": "#40FF70FF",
+    "color_debug_draw_glyph_outline_thickness_area": "#00DFFFFF",
+    "color_debug_draw_glyph_raw_area": "#FF5050FF",
+    "color_debug_draw_glyph_real_area": "#7070FFFF",
+    "text_style": {
+        "font_size": 40,
+        "color": "#FFFFFFFF",
+        "background_color": "#182238FF",
+        "outline_thickness": 2,
+        "outline_color": "#345C80FF"
+    },
+    "pages": [
+        {
+            "fixed_width_alignment": true,
+            "text": "0123456789:.-+",
+            "fonts": [
+                "montserrat_bold.ttf"
+            ]
+        }
+    ]
+}

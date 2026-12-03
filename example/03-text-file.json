@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "output_file": "03-text-file.fnt",
+    "auto_spacing": true,
+    "auto_line_height": true,
+    "max_width": 1024,
+    "text_style": {
+        "font_size": 36,
+        "color": "#BCEBFFFF"
+    },
+    "pages": [
+        {
+            "text": "",
+            "text_file": "texts/characters.txt",
+            "chars": [64, 35, 43],
+            "fonts": [
+                "montserrat_bold.ttf"
+            ]
+        }
+    ]
+}

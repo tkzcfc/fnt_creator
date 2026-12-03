@@ -275,6 +275,7 @@ void Editor::imguiDraw()
     drawStatusBar();
     drawSaveAsPopup();
     ImGui::End();
+    drawFontTools();
     if (m_preferencesChanged && !ImGui::IsAnyItemActive())
         savePreferences();
 }
@@ -323,6 +324,12 @@ void Editor::drawApplicationHeader()
                 ImGui::MenuItem(tr("Label 内容框", "Label content bounds"), nullptr, &m_labelPreview.showContentBounds);
                 ImGui::EndMenu();
             }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(tr("工具###tools_menu", "Tools###tools_menu")))
+        {
+            ImGui::MenuItem(tr("查找字符字体", "Find fonts for a character"), nullptr, &m_showFontFinder);
+            ImGui::MenuItem(tr("文本字体分析", "Analyze text fonts"), nullptr, &m_showFontAnalysis);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("设置###settings_menu", "Settings###settings_menu")))

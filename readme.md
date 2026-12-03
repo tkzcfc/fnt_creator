@@ -13,7 +13,8 @@
 - **边调边看**：图集与排版双预览，支持缩放、平移、可拖动分隔条和单独查看。
 - **快速制作字效**：26 个内置预设；快捷组合渐变、描边、投影、外发光和立体厚度；逐项配置可继续精调多层效果。
 - **管理所需文字**：直接输入，或从 UTF-8 文件读取；按首次出现的顺序去重，支持中文与其他 Unicode 字符。
-- **字体回退**：同页可配置多个字体，按顺序匹配；支持拖入 TTF、OTF 和 TTC 文件。
+- **字体回退与字符映射**：按顺序使用字体文件、字体名或目录；可为单个字符指定替换文字和独立后备字体。
+- **字体检查工具**：查找所有支持某个字符的字体并预览，或分析一段文字中各字符实际使用的字体。
 - **检查实际排版**：Cocos2d-x Label 坐标、内容尺寸、锚点、字距和显式换行预览。
 - **随时导出**：编辑器与命令行共用 JSON 配置，支持透明背景、自动留距、CPU / GPU 渲染。
 
@@ -34,7 +35,7 @@ fnt_creator config.json --gui
 
 「文件 → 保存」保存可再次编辑的 JSON 项目，快捷键为 `Ctrl / Cmd + S`；「另存为」为 `Ctrl / Cmd + Shift + S`。保存项目会规范化 JSON，未知字段不会保留。
 
-### 唯一的基础示例
+### 示例项目
 
 [example/config.json](example/config.json) 只演示 **40px 白字、透明底、一个字体和一页文字**，配套字体为 `montserrat_bold.ttf`。从源码构建后，在仓库目录运行：
 
@@ -45,7 +46,24 @@ cd example
 
 Windows 对应命令为 `..\build\Bin\Release\fnt_creator.exe config.json --gui`。
 
-效果不再各放一份项目示例，直接在编辑器中选择。内置预设的源文件位于 [resources/presets/](resources/presets/)，构建时自动复制到可执行文件旁的 `presets/`；分发程序时请一并保留该目录。
+共提供 10 份配置：1 份简洁的基础配置、8 份功能示例和 1 份综合参考：
+
+| 配置 | 内容 |
+| --- | --- |
+| [config.json](example/config.json) | 基础白字、透明底、单字体单页 |
+| [01-font-sources.json](example/01-font-sources.json) | 字体文件、递归目录与通配符 |
+| [02-character-mappings.json](example/02-character-mappings.json) | 单字替换、多个替换字符、独立后备字体 |
+| [03-text-file.json](example/03-text-file.json) | UTF-8 文字文件与额外 Unicode 码点 |
+| [04-text-effects.json](example/04-text-effects.json) | 填充和描边渐变、多层阴影与发光、粗斜体 |
+| [05-layout-debug.json](example/05-layout-debug.json) | 等宽数字、字距行距、留白与调试边框 |
+| [06-unicode-fallback.json](example/06-unicode-fallback.json) | 系统字体回退、中文和 Emoji 覆盖检查 |
+| [07-multiple-pages.json](example/07-multiple-pages.json) | 两个互不重叠的字符页 |
+| [08-unicode-escapes.json](example/08-unicode-escapes.json) | 在 JSON 字符串中直接使用 `\uXXXX` 转义，包括 Emoji 代理对 |
+| [99-all-features.json](example/99-all-features.json) | 所有配置字段显式填写的综合参考 |
+
+逐例运行方式、输出文件及注意事项见 [示例使用指南](example/README.md)。中文和 Emoji 的实际字形取决于本机字体；多页示例用于演示配置，不适合当前 Cocos 兼容目标。
+
+内置字效还可直接在编辑器中选择，源文件位于 [resources/presets/](resources/presets/)，构建时自动复制到可执行文件旁的 `presets/`；分发程序时请一并保留该目录。
 
 ### 命令行生成
 
@@ -63,6 +81,7 @@ fnt_creator config.json
 
 ```json
 {
+    "schema_version": 1,
     "output_file": "out.fnt",
     "text_style": {
         "font_size": 40,
@@ -88,11 +107,41 @@ fnt_creator config.json
 | 路径 | 相对路径的基准 |
 | --- | --- |
 | `pages[].text_file` | 配置文件所在目录；未保存项目使用工作目录 |
-| `pages[].fonts` 中的字体文件 | 程序的工作目录 |
+| `pages[].fonts` 和映射 `fonts` 中的文件、目录、通配符 | 优先配置文件所在目录；不存在时兼容旧项目，尝试工作目录 |
 | `output_file`（编辑器） | 配置文件所在目录 |
 | `output_file`（命令行） | 程序的工作目录 |
 
-不确定启动目录时可使用绝对路径。另存为到其他目录时，编辑器会调整相对的 `text_file`，继续指向原文字文件；字体路径仍遵循上表。
+不确定启动目录时可使用绝对路径。另存为到其他目录时，编辑器会调整相对的文字文件及字体来源路径，继续指向原文件；系统字体名称不作路径处理。
+
+## 字符映射和字体目录
+
+在「文字与字体」中可编辑每页的字符映射，也可在 JSON 中添加 `character_mappings`：
+
+```json
+{
+    "text": "ABCD",
+    "fonts": ["fonts/", "Arial"],
+    "character_mappings": [
+        {"character": "A", "text": "😊", "fonts": ["Noto Color Emoji", "emoji/"]},
+        {"character": "B", "text": "Hello", "fonts": ["heading.ttf"]},
+        {"character": "C", "fonts": ["special/*.otf"]}
+    ]
+}
+```
+
+- `character` 必须是一个 Unicode 码点，包括补充平面中的 Emoji；同页不可重复。源字符仍须出现在该页的 `text`、`text_file` 或 `chars` 中。
+- 非空 `text` 指定实际绘制的文字；省略或留空时仍绘制源字符，可只覆盖字体。替换内容可含多个码点，但不支持换行，也不递归应用其他映射。
+- 对替换内容的每个字符依次尝试 **映射的 `fonts` → 本页 `fonts` → 系统字体**，因此一条映射可使用多个字体。映射缺字时会报错，避免悄悄导出不完整的替换文字。
+- 导出仍使用源字符的 BMFont `id`；例如 `B → Hello` 导出一个 `id=66` 的图集格子，其步进和效果边界覆盖整个 `Hello`。游戏中输入 `B` 就会显示这个格子。
+- `fonts/`（也可省略末尾 `/`）递归读取目录里的 `.ttf`、`.otf`、`.ttc`、`.otc`；按路径排序，在该列表项所在位置展开。`fonts/*.ttf`、`fonts/Name?.otf` 只匹配当前目录，支持 `*` 和 `?`，不支持 `**`。列表项顺序仍决定优先级。
+- 文字按 Unicode 码点绘制；多码点 Emoji 序列及需要复杂文字塑形的语言不作组合塑形。
+
+## 字体工具
+
+顶部「工具」菜单包含两个窗口，均可选择要检查的配置页：
+
+- **字符字体查找**：文字和 Unicode 两个输入框双向联动。编码接受 `U+1F60A`、`0x1F60A` 或裸十六进制 `1F60A`。可调整字号、粗体、斜体、下划线、删除线。先列出配置中支持该字符的字体，再以分割线列出系统匹配字体；各行用对应字体渲染，并可复制字体名称。
+- **文本字体分析**：输入多行文本，查看实际渲染结果及各字符的字体名称、来源、映射和缺字情况。字体选择与实际生成共用同一解析逻辑；更改配置后可重新分析。
 
 ## 常用操作
 
@@ -117,11 +166,13 @@ JSON 中未填写的字段使用默认值。建议从基础示例或编辑器保
 
 | 字段 | 用途 |
 | --- | --- |
+| `schema_version` | 项目 JSON 结构版本；当前值为 `1`，不支持其他显式版本 |
 | `output_file` | 必填，目标 `.fnt` 文件；同时生成同名 `.png` |
 | `text_style` | 字号、填充、渐变、描边、阴影和混合模式；颜色格式为 `#RRGGBBAA` |
 | `pages[].text` / `text_file` | 内嵌文字 / 外部文字来源 |
 | `pages[].chars` | 额外 Unicode 码点，例如 `[8364]` 表示 `€` |
 | `pages[].fonts` | 字体文件路径或字体名，按列表顺序匹配，再尝试系统回退 |
+| `pages[].character_mappings` | 单字符的替换文字及优先字体列表；字段为 `character`、`text`、`fonts` |
 | `pages[].fixed_width_alignment` | 按本页最大宽度统一字形步进，适合数字 |
 | `auto_spacing` / `auto_line_height` | 把特效外扩计入字形步进 / 行高；基础示例与新项目开启，旧配置缺省关闭 |
 | `glyph_padding_xadvance` / `line_spacing` | 额外字距 / 行距，可为负 |
@@ -130,8 +181,8 @@ JSON 中未填写的字段使用默认值。建议从基础示例或编辑器保
 | `spacing_glyph_x` / `spacing_glyph_y` | 图集字格之间的间隔，默认各 1px |
 | `padding_up/down/left/right` | 图集外围留白 |
 | `max_width` / `power_of_two` | 最大图集宽度 / 是否取 2 的幂尺寸 |
-| `use_gpu` | 请求 GPU 渲染，不可用时自动使用 CPU |
-| `is_draw_debug` | 将调试边框画入图集，正式导出前应关闭 |
+| `use_gpu` | 请求 GPU 渲染，不可用时自动使用 CPU；保存项目时会保留此设置 |
+| `is_draw_debug` 及 `is_debug_draw_*` | 选择是否把字格、字形、描边范围等调试边框画入图集，正式导出前应关闭 |
 
 文字效果的绘制顺序为：描边阴影 → 描边 → 文字阴影 → 文字。`effect` / `outline_effect` 支持 `linear_gradient`，`shadows` / `outline_shadows` 支持多层叠加；可直接查看内置预设了解完整的 `text_style` 格式。
 

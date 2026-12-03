@@ -1,0 +1,42 @@
+{
+    "schema_version": 1,
+    "output_file": "08-unicode-escapes.fnt",
+    "auto_spacing": true,
+    "auto_line_height": true,
+    "power_of_two": false,
+    "max_width": 1024,
+    "text_style": {
+        "font_size": 40,
+        "color": "#FFFFFFFF"
+    },
+    "pages": [
+        {
+            "text": "\u0041\u0042\u0043\u4E2D\uD83D\uDE0A",
+            "chars": [9733],
+            "fonts": [
+                "montserrat_bold.ttf"
+            ],
+            "character_mappings": [
+                {
+                    "character": "\u0041",
+                    "text": "\u0048\u0065\u006C\u006C\u006F",
+                    "fonts": [
+                        "./*.ttf"
+                    ]
+                },
+                {
+                    "character": "\u4E2D",
+                    "text": "\u0043\u004E"
+                },
+                {
+                    "character": "\uD83D\uDE0A",
+                    "text": "\u003A\u0029"
+                },
+                {
+                    "character": "\u2605",
+                    "text": "\u002A"
+                }
+            ]
+        }
+    ]
+}

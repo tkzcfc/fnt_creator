@@ -1,0 +1,101 @@
+{
+    "schema_version": 1,
+    "use_gpu": true,
+    "output_file": "99-all-features.fnt",
+    "spacing_glyph_x": 2,
+    "spacing_glyph_y": 3,
+    "auto_spacing": true,
+    "auto_line_height": true,
+    "line_spacing": 6,
+    "glyph_padding_xadvance": 2,
+    "glyph_padding_yadvance": 1,
+    "glyph_padding_up": 3,
+    "glyph_padding_down": 3,
+    "glyph_padding_left": 3,
+    "glyph_padding_right": 3,
+    "padding_up": 8,
+    "padding_down": 8,
+    "padding_left": 8,
+    "padding_right": 8,
+    "power_of_two": true,
+    "max_width": 1024,
+    "is_draw_debug": false,
+    "is_debug_draw_glyph_all_area": true,
+    "is_debug_draw_glyph_outline_thickness_area": true,
+    "is_debug_draw_glyph_raw_area": true,
+    "is_debug_draw_glyph_real_area": true,
+    "color_debug_draw_glyph_all_area": "#40FF70FF",
+    "color_debug_draw_glyph_outline_thickness_area": "#00DFFFFF",
+    "color_debug_draw_glyph_raw_area": "#FF5050FF",
+    "color_debug_draw_glyph_real_area": "#7070FFFF",
+    "text_style": {
+        "font_size": 40,
+        "color": "#FFFFFFFF",
+        "blend_mode": "SrcOver",
+        "shadows": [
+            {"offsetx": 2, "offsety": 3, "blur_radius": 2, "color": "#102040B0", "blend_mode": "SrcOver"},
+            {"offsetx": 0, "offsety": 0, "blur_radius": 3, "color": "#43DFFF60", "blend_mode": "SrcOver"}
+        ],
+        "effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {"x": 0.5, "y": 0},
+                "end": {"x": 0.5, "y": 1},
+                "colors": ["#E1FBFFFF", "#54D9FFFF", "#6C79F4FF", "#DFA0FFFF"],
+                "pos": [0, 0.35, 0.7, 1]
+            }
+        },
+        "background_color": "#00000000",
+        "is_bold": true,
+        "is_italic": true,
+        "outline_thickness": 2,
+        "outline_thickness_render_scale": 2,
+        "outline_color": "#27386AFF",
+        "outline_blend_mode": "SrcOver",
+        "outline_effect": {
+            "effect_type": "linear_gradient",
+            "linear_gradient": {
+                "begin": {"x": 0.5, "y": 0},
+                "end": {"x": 0.5, "y": 1},
+                "colors": ["#3B86B8FF", "#493079FF"],
+                "pos": [0, 1]
+            }
+        },
+        "outline_shadows": [
+            {"offsetx": 1, "offsety": 2, "blur_radius": 0, "color": "#27386AFF", "blend_mode": "SrcOver"},
+            {"offsetx": 2, "offsety": 3, "blur_radius": 0, "color": "#1D254BFF", "blend_mode": "SrcOver"},
+            {"offsetx": 0, "offsety": 0, "blur_radius": 4, "color": "#AE75FF70", "blend_mode": "SrcOver"}
+        ]
+    },
+    "pages": [
+        {
+            "fixed_width_alignment": false,
+            "text": "",
+            "text_file": "texts/showcase.txt",
+            "chars": [9733, 65, 128522, 20013],
+            "fonts": [
+                "./*.ttf",
+                "./",
+                "montserrat_bold.ttf"
+            ],
+            "character_mappings": [
+                {"character": "A", "text": "Hello", "fonts": ["montserrat_bold.ttf"]},
+                {"character": "B", "text": "@", "fonts": []},
+                {"character": "C", "text": "", "fonts": ["./"]},
+                {"character": "★", "text": "STAR", "fonts": ["./*.ttf"]},
+                {"character": "\uD83D\uDE0A", "text": "\u003A\u0029", "fonts": ["./"]},
+                {"character": "\u4E2D", "text": "CN", "fonts": []}
+            ]
+        },
+        {
+            "fixed_width_alignment": true,
+            "text": "0123456789+-=:",
+            "text_file": "",
+            "chars": [37],
+            "fonts": [
+                "./"
+            ],
+            "character_mappings": []
+        }
+    ]
+}

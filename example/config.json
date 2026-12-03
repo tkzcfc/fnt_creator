@@ -1,4 +1,5 @@
 {
+    "schema_version": 1,
     "output_file": "out.fnt",
     "auto_spacing": true,
     "auto_line_height": true,

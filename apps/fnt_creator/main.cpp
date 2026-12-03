@@ -26,6 +26,13 @@ GenerateConfig readConfig(const std::string& filename)
         std::exit(-1);
     }
 
+    if (config.schema_version != CURRENT_CONFIG_SCHEMA_VERSION)
+    {
+        std::cerr << "unsupported schema_version: " << config.schema_version
+                  << " (expected " << CURRENT_CONFIG_SCHEMA_VERSION << ")" << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
+
     normalizeConfig(config);
 
     return config;

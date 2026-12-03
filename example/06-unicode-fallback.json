@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "output_file": "06-unicode-fallback.fnt",
+    "auto_spacing": true,
+    "auto_line_height": true,
+    "max_width": 2048,
+    "text_style": {
+        "font_size": 40,
+        "color": "#FFFFFFFF"
+    },
+    "pages": [
+        {
+            "text": "Fallback 0123 中文 日本語 한글 😊★€",
+            "fonts": [
+                "montserrat_bold.ttf",
+                "Noto Sans CJK SC",
+                "Noto Color Emoji"
+            ]
+        }
+    ]
+}

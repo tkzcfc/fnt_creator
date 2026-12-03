@@ -19,6 +19,7 @@
 #include <imgui.h>
 
 struct GLFWwindow;
+struct EditorFontToolsState;
 
 // 预设文件只保存 text_style；读取时也只用 text_style（可以直接用完整的配置文件当预设）
 struct PresetFile
@@ -107,6 +108,9 @@ private:
 	void drawPresetSection();
 	void drawTextSection(bool& refresh);
 	void drawFontSection(bool& refresh);
+	void drawCharacterMappings(bool& refresh);
+	void drawFontTools();
+	void clearFontTools();
 	void drawStyleSection(bool& refresh);
 	void drawLayoutSection(bool& refresh);
 	void drawAtlasSettingsSection(bool& refresh);
@@ -236,4 +240,7 @@ private:
 
 	// 添加字体的输入框
 	std::string m_newFontPath;
+	bool m_showFontFinder = false;
+	bool m_showFontAnalysis = false;
+	std::shared_ptr<EditorFontToolsState> m_fontTools;
 };
