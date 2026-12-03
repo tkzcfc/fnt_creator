@@ -11,7 +11,7 @@ A bitmap font editor with live previews. Export fonts and text effects as **BMFo
 ## Features
 
 - **Live editing:** atlas and typeset previews with zoom, pan, resizable panels, and separate viewing modes.
-- **Text effects:** 26 built-in presets, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus individual controls for layered effects.
+- **Text effects:** 26 built-in presets, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus Expert mode for layered effects.
 - **Character sources:** enter text directly or read a UTF-8 file; remove duplicates while preserving first-occurrence order, including CJK and other Unicode characters.
 - **Font fallback and character mappings:** ordered font files, family names, or directories; override replacement text and fallback fonts for individual characters.
 - **Font and export inspection:** find fonts, analyze text, check project coverage and existing exports, browse Unicode characters, and compare font faces.
@@ -170,7 +170,7 @@ Export pixel inspection limits each PNG and that page's cumulative glyph-cell sc
 | Inspect anchors | **Anchor** for coordinates and the grid; drag the yellow cross or Alt-drag the text |
 | Select the renderer | **Settings → Renderer**; CPU is used if GPU rendering is unavailable or the atlas is too large |
 
-Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor also loads a `presets/` directory next to the project and saves custom presets there. Quick composer settings remain a draft until applied; use **Individual controls** for complex gradients and layered shadows.
+Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor also loads a `presets/` directory next to the project and saves custom presets there. Quick composer settings remain a draft until applied; use **Expert mode** for complex gradients and layered shadows.
 
 Language and panel layout are stored in the system user configuration directory, separately from the font project. English and Simplified Chinese are built into the editor; optional `resources/locales/en.json` and `zh.json` files override matching built-in strings, while omitted entries keep their built-in text. The UI uses an available system CJK font; override it with `FNT_CREATOR_UI_FONT` if needed. See [`resources/locales/README.md`](resources/locales/README.md) to add another UI language with one UTF-8 JSON file. Untranslated entries fall back to English, and builds copy locale files to `locales/` beside the executable.
 

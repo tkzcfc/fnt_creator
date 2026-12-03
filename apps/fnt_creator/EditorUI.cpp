@@ -159,11 +159,9 @@ bool Editor::imguiTextEffect(const char* id, TextEffect& effect)
     if (enabled)
     {
         auto& gradient = effect.linear_gradient;
-        ImGui::Indent();
-
         if (gradient.colors.size() < 2)
         {
-            // 至少两个颜色
+            // 至少两个颜色。
             if (gradient.colors.empty())
                 gradient.colors.push_back("#ffffffff");
             while (gradient.colors.size() < 2)
@@ -172,49 +170,13 @@ bool Editor::imguiTextEffect(const char* id, TextEffect& effect)
             refresh = true;
         }
 
-        // 自定义颜色位置时 pos 和 colors 一一对应，否则清空 pos（均匀分布）
         bool customPos = gradient.pos.size() >= 2;
         if (customPos && gradient.pos.size() != gradient.colors.size())
         {
             gradient.pos.resize(gradient.colors.size(), 1.0f);
             refresh = true;
         }
-
-        int removeIndex = -1;
-        for (size_t i = 0; i < gradient.colors.size(); ++i)
-        {
-            ImGui::PushID((int)i);
-            refresh |= imguiColor(stringFormat(tr("颜色 %d", "Color %d"), (int)i + 1).c_str(), &gradient.colors[i]);
-            if (gradient.colors.size() > 2)
-            {
-                ImGui::SameLine();
-                if (ImGui::SmallButton(tr("删除", "Remove")))
-                    removeIndex = (int)i;
-            }
-            if (customPos)
-            {
-                ImGui::Indent();
-                refresh |= ImGui::SliderFloat(tr("位置", "Position"), &gradient.pos[i], 0.0f, 1.0f, "%.2f");
-                ImGui::Unindent();
-            }
-            ImGui::PopID();
-        }
-        if (removeIndex >= 0)
-        {
-            gradient.colors.erase(gradient.colors.begin() + removeIndex);
-            if (customPos)
-                gradient.pos.erase(gradient.pos.begin() + removeIndex);
-            refresh = true;
-        }
-
-        if (ImGui::Button(tr("添加颜色", "Add color")))
-        {
-            gradient.colors.push_back(gradient.colors.back());
-            if (customPos)
-                gradient.pos.push_back(1.0f);
-            refresh = true;
-        }
-
+        ImGui::Spacing();
         if (ImGui::Checkbox(tr("自定义颜色位置", "Custom color positions"), &customPos))
         {
             gradient.pos.clear();
@@ -229,45 +191,117 @@ bool Editor::imguiTextEffect(const char* id, TextEffect& effect)
         helpMarker("每个颜色在渐变中的位置（0~1）。不勾选时颜色均匀分布。",
                    "Position of each color in the gradient (0-1). Colors are evenly spaced when unchecked.");
 
-        float begin[2] = { gradient.begin.x, gradient.begin.y };
-        if (ImGui::SliderFloat2(tr("起点", "Begin"), begin, 0.0f, 1.0f, "%.2f"))
+        int removeIndex = -1;
+        const auto tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+        if (ImGui::BeginTable("##gradient_stops", 4, tableFlags))
         {
-            gradient.begin = Position(begin[0], begin[1]);
+            ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 1.2f);
+            ImGui::TableSetupColumn(tr("颜色", "Color"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+            ImGui::TableSetupColumn(tr("位置", "Position"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < gradient.colors.size(); ++i)
+            {
+                ImGui::PushID((int)i);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("%zu", i + 1);
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                refresh |= imguiColor("##stop_color", &gradient.colors[i]);
+                ImGui::TableNextColumn();
+                if (customPos)
+                {
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    refresh |= ImGui::SliderFloat("##stop_position", &gradient.pos[i], 0.0f, 1.0f, "%.2f");
+                }
+                else
+                {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%.2f", (float)i / (float)(gradient.colors.size() - 1));
+                }
+                ImGui::TableNextColumn();
+                ImGui::BeginDisabled(gradient.colors.size() <= 2);
+                if (ImGui::Button("X", ImVec2(-FLT_MIN, 0)))
+                    removeIndex = (int)i;
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", tr("删除色标（至少保留两个）", "Remove color stop (keep at least two)"));
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if (removeIndex >= 0)
+        {
+            gradient.colors.erase(gradient.colors.begin() + removeIndex);
+            if (customPos)
+                gradient.pos.erase(gradient.pos.begin() + removeIndex);
             refresh = true;
         }
-        helpMarker("渐变起点，相对每个字的文字（或描边）范围的比例坐标：(0, 0) 为左上角，(1, 1) 为右下角。默认 (0.5, 1)，即底部中间。",
-                   "Gradient begin point relative to the glyph (or outline) bounds: (0, 0) is top-left, (1, 1) is bottom-right. Default (0.5, 1).");
-        float end[2] = { gradient.end.x, gradient.end.y };
-        if (ImGui::SliderFloat2(tr("终点", "End"), end, 0.0f, 1.0f, "%.2f"))
+        if (ImGui::Button(tr("添加颜色", "Add color")))
         {
-            gradient.end = Position(end[0], end[1]);
+            gradient.colors.push_back(gradient.colors.back());
+            if (customPos)
+                gradient.pos.push_back(1.0f);
             refresh = true;
         }
-        helpMarker("渐变终点，坐标含义同起点。默认 (0.5, 0)，即顶部中间。",
-                   "Gradient end point, same coordinates as the begin point. Default (0.5, 0).");
 
-        // 常用方向
-        if (ImGui::SmallButton(tr("上→下", "Top to bottom")))
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextUnformatted(tr("渐变方向", "Gradient direction"));
+        helpMarker("起点和终点相对每个字的文字（或描边）范围：(0, 0) 为左上角，(1, 1) 为右下角。默认从底部中间 (0.5, 1) 渐变到顶部中间 (0.5, 0)。",
+                   "Begin and end points are relative to the glyph (or outline) bounds: (0, 0) is top-left, (1, 1) is bottom-right. The default runs from bottom-center (0.5, 1) to top-center (0.5, 0).");
+        if (ImGui::BeginTable("##gradient_points", 3, tableFlags))
         {
-            gradient.begin = Position(0.5f, 0.0f);
-            gradient.end = Position(0.5f, 1.0f);
-            refresh = true;
+            ImGui::TableSetupColumn(tr("端点", "Point"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.5f);
+            ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            auto pointRow = [&](const char* label, const char* pointId, Position& point) {
+                ImGui::PushID(pointId);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(label);
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                refresh |= ImGui::SliderFloat("##x", &point.x, 0.0f, 1.0f, "%.2f");
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                refresh |= ImGui::SliderFloat("##y", &point.y, 0.0f, 1.0f, "%.2f");
+                ImGui::PopID();
+            };
+            pointRow(tr("起点", "Begin"), "begin", gradient.begin);
+            pointRow(tr("终点", "End"), "end", gradient.end);
+            ImGui::EndTable();
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("下→上", "Bottom to top")))
+        if (ImGui::BeginTable("##gradient_directions", 3, ImGuiTableFlags_SizingStretchSame))
         {
-            gradient.begin = Position(0.5f, 1.0f);
-            gradient.end = Position(0.5f, 0.0f);
-            refresh = true;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (ImGui::Button(tr("向下", "Down"), ImVec2(-FLT_MIN, 0)))
+            {
+                gradient.begin = Position(0.5f, 0.0f);
+                gradient.end = Position(0.5f, 1.0f);
+                refresh = true;
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::Button(tr("向上", "Up"), ImVec2(-FLT_MIN, 0)))
+            {
+                gradient.begin = Position(0.5f, 1.0f);
+                gradient.end = Position(0.5f, 0.0f);
+                refresh = true;
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::Button(tr("向右", "Right"), ImVec2(-FLT_MIN, 0)))
+            {
+                gradient.begin = Position(0.0f, 0.5f);
+                gradient.end = Position(1.0f, 0.5f);
+                refresh = true;
+            }
+            ImGui::EndTable();
         }
-        if (ImGui::SmallButton(tr("左→右", "Left to right")))
-        {
-            gradient.begin = Position(0.0f, 0.5f);
-            gradient.end = Position(1.0f, 0.5f);
-            refresh = true;
-        }
-
-        ImGui::Unindent();
     }
 
     ImGui::PopID();
@@ -306,39 +340,65 @@ bool Editor::imguiTextShadows(const char* id, std::vector<TextShadow>& shadows)
             if (ImGui::BeginTabItem(name.c_str()))
             {
                 ImGui::PushID((int)i);
-
-                refresh |= ImGui::DragInt(tr("偏移 X", "Offset X"), &shadow.offsetx, 0.2f, -200, 200);
-                helpMarker("阴影横向偏移（像素），向右为正。", "Horizontal offset in pixels, positive to the right.");
-                refresh |= ImGui::DragInt(tr("偏移 Y", "Offset Y"), &shadow.offsety, 0.2f, -200, 200);
-                helpMarker("阴影纵向偏移（像素），向下为正。", "Vertical offset in pixels, positive downwards.");
-                if (ImGui::DragFloat(tr("模糊", "Blur"), &shadow.blur_radius, 0.1f, 0.0f, 100.0f, "%.1f"))
+                const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+                if (ImGui::BeginTable("##shadow_properties", 2, flags))
                 {
-                    shadow.blur_radius = std::max(shadow.blur_radius, 0.0f);
-                    refresh = true;
+                    ImGui::TableSetupColumn("##property", ImGuiTableColumnFlags_WidthFixed,
+                        ImGui::CalcTextSize(tr("偏移 X", "Offset X")).x + ImGui::GetFontSize() * 2.5f);
+                    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
+                    auto propertyRow = [&](const char* label, const char* zhHelp, const char* enHelp) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(label);
+                        helpMarker(zhHelp, enHelp);
+                        ImGui::TableNextColumn();
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                    };
+                    propertyRow(tr("偏移 X", "Offset X"), "阴影横向偏移（像素），向右为正。", "Horizontal offset in pixels, positive to the right.");
+                    refresh |= ImGui::DragInt("##offset_x", &shadow.offsetx, 0.2f, -200, 200);
+                    propertyRow(tr("偏移 Y", "Offset Y"), "阴影纵向偏移（像素），向下为正。", "Vertical offset in pixels, positive downwards.");
+                    refresh |= ImGui::DragInt("##offset_y", &shadow.offsety, 0.2f, -200, 200);
+                    propertyRow(tr("模糊", "Blur"),
+                        "模糊程度（skia 模糊的 sigma，像素），0 为不模糊。多个偏移为 0、颜色相同的阴影叠加可以做外发光。",
+                        "Blur sigma in pixels, 0 means no blur. Stack several shadows with offset 0 and the same color for a glow.");
+                    if (ImGui::DragFloat("##blur", &shadow.blur_radius, 0.1f, 0.0f, 100.0f, "%.1f"))
+                    {
+                        shadow.blur_radius = std::max(shadow.blur_radius, 0.0f);
+                        refresh = true;
+                    }
+                    propertyRow(tr("颜色", "Color"), "阴影颜色，#RRGGBBAA。", "Shadow color, #RRGGBBAA.");
+                    refresh |= imguiColor("##shadow_color", &shadow.color);
+                    ImGui::EndTable();
                 }
-                helpMarker("模糊程度（skia 模糊的 sigma，像素），0 为不模糊。多个偏移为 0、颜色相同的阴影叠加可以做外发光。",
-                           "Blur sigma in pixels, 0 means no blur. Stack several shadows with offset 0 and the same color for a glow.");
-                refresh |= imguiColor(tr("颜色", "Color"), &shadow.color);
-                helpMarker("阴影颜色，#RRGGBBAA。", "Shadow color, #RRGGBBAA.");
 
-                if (ImGui::SmallButton(tr("复制这个阴影", "Duplicate")))
-                    duplicateIndex = (int)i;
-                ImGui::SameLine();
-                if (ImGui::SmallButton(tr("删除这个阴影", "Remove")))
-                    removeIndex = (int)i;
-
+                ImGui::Spacing();
+                ImGui::Separator();
+                if (ImGui::BeginTable("##shadow_actions", 2, ImGuiTableFlags_SizingStretchSame))
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    if (ImGui::Button(tr("复制图层", "Duplicate layer"), ImVec2(-FLT_MIN, 0)))
+                        duplicateIndex = (int)i;
+                    ImGui::TableNextColumn();
+                    if (ImGui::Button(tr("删除图层", "Remove layer"), ImVec2(-FLT_MIN, 0)))
+                        removeIndex = (int)i;
+                    ImGui::EndTable();
+                }
                 ImGui::PopID();
                 ImGui::EndTabItem();
             }
         }
         ImGui::EndTabBar();
 
-        if (duplicateIndex >= 0)
+        // 在遍历和绘制完成后只修改一次图层列表，删除末层也不会再次访问旧索引。
+        if (duplicateIndex >= 0 && duplicateIndex < (int)shadows.size())
         {
-            shadows.insert(shadows.begin() + duplicateIndex + 1, shadows[duplicateIndex]);
+            const TextShadow copy = shadows[duplicateIndex];
+            shadows.insert(shadows.begin() + duplicateIndex + 1, copy);
             refresh = true;
         }
-        else if (removeIndex >= 0)
+        else if (removeIndex >= 0 && removeIndex < (int)shadows.size())
         {
             shadows.erase(shadows.begin() + removeIndex);
             refresh = true;
@@ -357,8 +417,8 @@ void Editor::drawSettingsWindow()
 {
     const char* zh[] = { "文字与字体", "效果配置", "效果预设", "字距与行距", "图集设置", "导出设置", "高级设置" };
     const char* en[] = { "Content & fonts", "Text effects", "Effect presets", "Character spacing", "Atlas settings", "Export settings", "Advanced settings" };
-    const char* zhDesc[] = { "编辑字符内容与字体回退顺序。", "一键套用、快捷组合，或逐项配置文字效果。", "复用风格，或保存当前文字效果。", "控制字形步进与全局行高度。", "调整图集尺寸、间隔和留白。", "设置输出位置，生成 FNT 与 PNG。", "配置混合模式与字形调试选项。" };
-    const char* enDesc[] = { "Characters and font fallback order.", "Choose a preset, combine simple effects, or edit every parameter.", "Apply a style or save your own preset.", "Glyph advance and global line height.", "Texture size, cell spacing and padding.", "Output location for FNT and PNG files.", "Blend modes and glyph diagnostics." };
+    const char* zhDesc[] = { "编辑字符内容与字体回退顺序。", "一键套用、快捷组合，或在专家模式精修文字效果。", "复用风格，或保存当前文字效果。", "控制字形步进与全局行高度。", "调整图集尺寸、间隔和留白。", "设置输出位置，生成 FNT 与 PNG。", "配置混合模式与字形调试选项。" };
+    const char* enDesc[] = { "Characters and font fallback order.", "Choose a preset, combine simple effects, or refine every parameter in Expert mode.", "Apply a style or save your own preset.", "Glyph advance and global line height.", "Texture size, cell spacing and padding.", "Output location for FNT and PNG files.", "Blend modes and glyph diagnostics." };
     const int section = (int)m_section;
     ImGui::TextUnformatted(tr(zh[section], en[section]));
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));

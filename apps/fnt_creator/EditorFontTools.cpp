@@ -435,44 +435,73 @@ void Editor::drawFontTools()
                 ensureGlyphs(state.foundText);
                 ImGui::Text(tr("结果字符：%s", "Results for: %s"), state.foundText.c_str());
             }
-            ImGui::BeginChild("##font_matches", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
-            const float rowHeight = std::max(unit * 6.5f, state.foundOptions.fontSize * 1.8f + unit * 3);
+            ImGui::BeginChild("##font_matches", ImVec2(0, 0), false);
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float availableWidth = ImGui::GetContentRegionAvail().x;
+            const int columns = std::clamp((int)((availableWidth + gap) / (unit * 17.0f + gap)), 1, 8);
+            const float cardWidth = std::max(1.0f, (availableWidth - gap * (columns - 1)) / columns);
+            const float cardHeight = std::max(unit * 9.0f, state.foundOptions.fontSize * 1.8f + unit * 7.0f);
+            const float rowHeight = cardHeight + ImGui::GetStyle().ItemSpacing.y;
             std::unordered_set<int> visibleMatches;
             auto drawMatches = [&](int first, int count) {
                 ImGuiListClipper clipper;
-                clipper.Begin(count, rowHeight);
+                // Clip whole grid rows, not individual cards, so scrolling and
+                // texture lifetime tracking stay correct after a window resize.
+                clipper.Begin((count + columns - 1) / columns, rowHeight);
                 while (clipper.Step())
                 {
                     for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
                     {
-                        const int index = first + row;
-                        visibleMatches.insert(index);
-                        auto& match = state.matches[index];
-                        ImGui::PushID(index);
+                        const float left = ImGui::GetCursorPosX();
                         const float top = ImGui::GetCursorPosY();
-                        ensureGlyphs(match.name);
-                        ensureGlyphs(match.source);
-                        ImGui::TextUnformatted(match.name.c_str());
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton(tr("复制名称", "Copy name")))
-                            ImGui::SetClipboardText((match.familyName.empty() ? match.name : match.familyName).c_str());
-                        ImGui::TextDisabled("%s", match.source.c_str());
-                        if (!state.matchTextures.count(index))
+                        for (int column = 0; column < columns; ++column)
                         {
-                            auto preview = font_tools::renderFont(match, state.foundText, state.foundOptions);
-                            state.matchPreviewErrors[index] = preview.error;
-                            state.matchTextures[index] = uploadPreview(preview.bitmap);
+                            const int offset = row * columns + column;
+                            if (offset >= count) break;
+                            const int index = first + offset;
+                            auto& match = state.matches[index];
+                            ImGui::SetCursorPos(ImVec2(left + column * (cardWidth + gap), top));
+                            ImGui::PushID(index);
+                            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, unit * .3f);
+                            if (ImGui::BeginChild("##font_card", ImVec2(cardWidth, cardHeight), true,
+                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                            {
+                                visibleMatches.insert(index);
+                                ensureGlyphs(match.name);
+                                ensureGlyphs(match.source);
+                                // Keep the name on one clipped line; the full
+                                // value is available on hover and via Copy name.
+                                ImGui::TextUnformatted(match.name.c_str());
+                                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", match.name.c_str());
+                                ImGui::TextDisabled("%s", match.source.c_str());
+                                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", match.source.c_str());
+                                if (!state.matchTextures.count(index))
+                                {
+                                    auto preview = font_tools::renderFont(match, state.foundText, state.foundOptions);
+                                    state.matchPreviewErrors[index] = preview.error;
+                                    state.matchTextures[index] = uploadPreview(preview.bitmap);
+                                }
+                                const float copyButtonY = cardHeight - ImGui::GetStyle().WindowPadding.y - ImGui::GetFrameHeight();
+                                const float previewHeight = std::max(1.0f, copyButtonY - ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+                                showPreview(state.matchTextures[index].get(), previewHeight);
+                                const auto& previewError = state.matchPreviewErrors[index];
+                                if (!previewError.empty())
+                                {
+                                    ensureGlyphs(previewError);
+                                    ImGui::TextDisabled("%s", tr("预览失败（悬停查看）", "Preview failed (hover for details)"));
+                                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", previewError.c_str());
+                                }
+                                ImGui::SetCursorPosY(copyButtonY);
+                                if (ImGui::Button(tr("复制名称", "Copy name"), ImVec2(-FLT_MIN, 0)))
+                                    ImGui::SetClipboardText((match.familyName.empty() ? match.name : match.familyName).c_str());
+                            }
+                            ImGui::EndChild();
+                            ImGui::PopStyleVar();
+                            ImGui::PopID();
                         }
-                        showPreview(state.matchTextures[index].get(), rowHeight - unit * 3.2f);
-                        const auto& previewError = state.matchPreviewErrors[index];
-                        if (!previewError.empty())
-                        {
-                            ensureGlyphs(previewError);
-                            ImGui::TextUnformatted(previewError.c_str());
-                        }
+                        ImGui::SetCursorPosX(left);
                         ImGui::SetCursorPosY(top + rowHeight - ImGui::GetStyle().ItemSpacing.y);
                         ImGui::Dummy(ImVec2(1, 0));
-                        ImGui::PopID();
                     }
                 }
             };
@@ -578,6 +607,7 @@ void Editor::drawFontTools()
                 ImGui::EndChild();
             }
             const auto flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
+            ImGui::TextDisabled("%s", tr("右键单元格可复制字符、编码、字体名称或来源。", "Right-click a cell to copy its character, code point, font name or source."));
             if (ImGui::BeginTable("##glyph_fonts", 4, flags, ImVec2(0, 0)))
             {
                 ImGui::TableSetupColumn(tr("源字符", "Source"), ImGuiTableColumnFlags_WidthFixed, unit * 8);
@@ -593,24 +623,54 @@ void Editor::drawFontTools()
                     for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
                     {
                         const auto& glyph = state.analysis.glyphs[row];
-                        const std::string source = font_tools::encodeUtf8(glyph.codepoint) + " " + font_tools::unicodeLabel(glyph.codepoint);
+                        const std::string sourceCharacter = font_tools::encodeUtf8(glyph.codepoint);
+                        const std::string codepoint = font_tools::unicodeLabel(glyph.codepoint);
+                        const std::string source = sourceCharacter + " " + codepoint;
                         ensureGlyphs(source);
                         ensureGlyphs(glyph.text);
                         ensureGlyphs(glyph.fontName);
                         ensureGlyphs(glyph.source);
+                        ImGui::PushID(row);
                         ImGui::TableNextRow();
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted(source.c_str());
+                        if (ImGui::BeginPopupContextItem("##copy_source"))
+                        {
+                            if (ImGui::MenuItem(tr("复制源字符", "Copy source character")))
+                                ImGui::SetClipboardText(sourceCharacter.c_str());
+                            if (ImGui::MenuItem(tr("复制 Unicode 编码", "Copy Unicode code point")))
+                                ImGui::SetClipboardText(codepoint.c_str());
+                            ImGui::EndPopup();
+                        }
                         ImGui::TableNextColumn();
                         ImGui::Text("%s%s", glyph.text.c_str(), glyph.mapped ? " *" : "");
+                        if (ImGui::BeginPopupContextItem("##copy_rendered"))
+                        {
+                            if (ImGui::MenuItem(tr("复制渲染字符", "Copy rendered character")))
+                                ImGui::SetClipboardText(glyph.text.c_str());
+                            ImGui::EndPopup();
+                        }
                         ImGui::TableNextColumn();
                         if (glyph.missing)
                             ImGui::TextColored(ImVec4(1, .5f, .4f, 1), "%s", tr("缺少字形", "Missing glyph"));
                         else ImGui::TextUnformatted(glyph.fontName.c_str());
                         if (ImGui::IsItemHovered() && !glyph.fontName.empty()) ImGui::SetTooltip("%s", glyph.fontName.c_str());
+                        if (ImGui::BeginPopupContextItem("##copy_font"))
+                        {
+                            if (ImGui::MenuItem(tr("复制字体名称", "Copy font name"), nullptr, false, !glyph.fontName.empty()))
+                                ImGui::SetClipboardText(glyph.fontName.c_str());
+                            ImGui::EndPopup();
+                        }
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted(glyph.source.c_str());
                         if (ImGui::IsItemHovered() && !glyph.source.empty()) ImGui::SetTooltip("%s", glyph.source.c_str());
+                        if (ImGui::BeginPopupContextItem("##copy_font_source"))
+                        {
+                            if (ImGui::MenuItem(tr("复制来源", "Copy font source"), nullptr, false, !glyph.source.empty()))
+                                ImGui::SetClipboardText(glyph.source.c_str());
+                            ImGui::EndPopup();
+                        }
+                        ImGui::PopID();
                     }
                 }
                 ImGui::EndTable();
