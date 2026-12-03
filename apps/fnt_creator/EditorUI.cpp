@@ -9,7 +9,10 @@
 #include <imgui_stdlib.h>
 
 #include <cfloat>
+#include <cctype>
 #include <cmath>
+#include "FontResolver.h"
+#include "FontTools.h"
 #include "Utils.h"
 
 namespace fs = std::filesystem;
@@ -61,6 +64,70 @@ namespace
     ImVec2 operator+(const ImVec2& a, const ImVec2& b) { return ImVec2(a.x + b.x, a.y + b.y); }
     ImVec2 operator-(const ImVec2& a, const ImVec2& b) { return ImVec2(a.x - b.x, a.y - b.y); }
     ImVec2 operator*(const ImVec2& a, float s) { return ImVec2(a.x * s, a.y * s); }
+
+    bool parseCharsInput(const std::string& input, std::vector<uint32_t>& codepoints, std::string& error)
+    {
+        codepoints.clear();
+        error.clear();
+        if (input.empty())
+        {
+            error = "Enter characters or Unicode values such as U+1F60A.";
+            return false;
+        }
+
+        std::vector<std::string> tokens;
+        for (size_t begin = 0; begin < input.size();)
+        {
+            while (begin < input.size() && (std::isspace((unsigned char)input[begin]) || input[begin] == ',' || input[begin] == ';')) ++begin;
+            if (begin == input.size()) break;
+            size_t end = begin;
+            while (end < input.size() && !std::isspace((unsigned char)input[end]) && input[end] != ',' && input[end] != ';') ++end;
+            tokens.emplace_back(input.substr(begin, end - begin));
+            begin = end;
+        }
+        const bool hasPrefix = std::any_of(tokens.begin(), tokens.end(), [](const std::string& token) {
+            return (token.size() >= 2 && (token[0] == 'U' || token[0] == 'u') && token[1] == '+') ||
+                (token.size() >= 2 && token[0] == '0' && (token[1] == 'x' || token[1] == 'X'));
+        });
+        if (hasPrefix)
+        {
+            for (const auto& token : tokens)
+            {
+                uint32_t cp = 0;
+                if (!font_tools::parseUnicode(token, cp) || cp == 0 || cp == '\r' || cp == '\n')
+                {
+                    error = "Use valid Unicode scalar values, separated by spaces or commas.";
+                    return false;
+                }
+                codepoints.push_back(cp);
+            }
+            return true;
+        }
+
+        try
+        {
+            for (char32_t cp : font_resolver::decodeUtf8(input))
+            {
+                if (cp == 0)
+                {
+                    error = "NUL cannot be added as a glyph.";
+                    return false;
+                }
+                if (cp != U'\r' && cp != U'\n') codepoints.push_back((uint32_t)cp);
+            }
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+            return false;
+        }
+        if (codepoints.empty())
+        {
+            error = "The input does not contain a glyph.";
+            return false;
+        }
+        return true;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -750,13 +817,13 @@ void Editor::drawTextSection(bool& refresh)
     ImGui::TextUnformatted(tr("文字文件（可选）", "Text file (optional)"));
     helpMarker("填写 UTF-8 文字文件路径，可含 UTF-8 BOM；也可将 txt / text 文件拖到窗口。相对路径以配置文件所在目录为准；"
                "尚未保存的项目以当前工作目录为准。填写后，文件内容替代本页的内嵌 text，chars 仍可补充码点。"
-               "按文件中首次出现的顺序去重，换行符不生成；来源文件不会被修改。文件修改后点击「重新读取」更新预览，"
-               "每次导出都会重新读取最新内容。清空路径即可恢复内嵌文字。",
+               "按文件中首次出现的顺序去重，换行符不生成。可在编辑器中修改文字，并通过「保存到源文件」明确写回；"
+               "也可在外部修改后点击「重新读取」。每次导出都会读取最新内容。清空路径即可恢复内嵌文字。",
                "Enter a UTF-8 text file path (an optional UTF-8 BOM is supported), or drop a txt / text file onto the window. "
                "Relative paths use the config directory, or the working directory for an unsaved project. "
                "File content replaces this page's inline text; chars can still add code points. First occurrences are kept "
-               "and line breaks are skipped. The source file is never modified. Reload after editing the file to update "
-               "the preview; every export reads the latest content. Clear the path to restore inline text.");
+               "and line breaks are skipped. Edit the text here and use Save to source file to write it back, or reload "
+               "after editing externally. Every export reads the latest content. Clear the path to restore inline text.");
     ensureGlyphs(page.text_file);
     ImGui::SetNextItemWidth(-FLT_MIN);
     refresh |= ImGui::InputTextWithHint("##text_file", tr("留空使用内嵌文字", "Leave empty for inline text"), &page.text_file);
@@ -773,12 +840,159 @@ void Editor::drawTextSection(bool& refresh)
         }
     }
 
+    if (!page.text_file.empty())
+    {
+        fs::path textPath = pathFromUtf8(page.text_file);
+        if (textPath.is_relative()) textPath = configDir() / textPath;
+        std::error_code pathError;
+        textPath = fs::absolute(textPath, pathError).lexically_normal();
+        const std::string draftKey = pathError ? page.text_file : pathToUtf8(textPath);
+        auto& draft = m_textFileDrafts[draftKey];
+
+        auto loadDraft = [&]() {
+            draft = TextFileEditDraft{};
+            draft.open = true;
+            std::error_code ec;
+            draft.existed = fs::exists(textPath, ec);
+            if (ec)
+            {
+                draft.error = stringFormat(tr("无法检查文件：%s", "Cannot inspect file: %s"), ec.message().c_str());
+                return;
+            }
+            if (draft.existed)
+            {
+                if (!fs::is_regular_file(textPath, ec) || ec)
+                {
+                    draft.error = tr("文字来源不是普通文件。", "The text source is not a regular file.");
+                    return;
+                }
+                if (!readFile(textPath, draft.originalBytes))
+                {
+                    draft.error = tr("无法读取文字来源。", "Cannot read the text source.");
+                    return;
+                }
+                draft.hadBom = draft.originalBytes.compare(0, 3, "\xEF\xBB\xBF") == 0;
+                draft.text = draft.hadBom ? draft.originalBytes.substr(3) : draft.originalBytes;
+            }
+            if (draft.text.find('\0') != std::string::npos)
+            {
+                draft.error = tr("文字文件包含 NUL，不能在编辑器中修改。", "The text file contains NUL and cannot be edited here.");
+                return;
+            }
+            try
+            {
+                font_resolver::decodeUtf8(draft.text);
+            }
+            catch (const std::exception& e)
+            {
+                draft.error = stringFormat(tr("文字文件不是有效 UTF-8：%s", "The text file is not valid UTF-8: %s"), e.what());
+                return;
+            }
+            draft.loaded = true;
+            ensureGlyphs(draft.text);
+        };
+
+        if (!draft.open)
+        {
+            ImGui::BeginDisabled((bool)pathError);
+            if (ImGui::Button(tr("在编辑器中修改源文件", "Edit source file here")))
+            {
+                if (draft.loaded) draft.open = true;
+                else loadDraft();
+            }
+            ImGui::EndDisabled();
+            if (pathError)
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", pathError.message().c_str());
+        }
+        else
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted(tr("编辑文字来源", "Edit text source"));
+            if (draft.loaded)
+            {
+                if (draft.existed)
+                    ImGui::TextWrapped(tr("文件：%s", "File: %s"), draftKey.c_str());
+                else
+                    ImGui::TextWrapped("%s", tr("文件尚不存在；保存时会创建它。", "The file does not exist yet; saving will create it."));
+                const std::string originalText = draft.hadBom ? draft.originalBytes.substr(3) : draft.originalBytes;
+                if (ImGui::InputTextMultiline("##text_file_editor", &draft.text,
+                    ImVec2(-FLT_MIN, fontSize * 8.0f)))
+                {
+                    draft.dirty = draft.text != originalText;
+                    draft.error.clear();
+                    ensureGlyphs(draft.text);
+                }
+                ImGui::BeginDisabled(!draft.dirty || pathError);
+                if (ImGui::Button(tr("保存到源文件", "Save to source file")))
+                {
+                    if (draft.text.find('\0') != std::string::npos)
+                        draft.error = tr("文字不能包含 NUL 字符。", "Text cannot contain NUL characters.");
+                    else
+                    {
+                        try
+                        {
+                            font_resolver::decodeUtf8(draft.text);
+                            std::string currentBytes;
+                            std::error_code ec;
+                            const bool existsNow = fs::exists(textPath, ec);
+                            if (ec)
+                                draft.error = stringFormat(tr("无法检查文件：%s", "Cannot inspect file: %s"), ec.message().c_str());
+                            else if (existsNow != draft.existed || (draft.existed &&
+                                (!readFile(textPath, currentBytes) || currentBytes != draft.originalBytes)))
+                                draft.error = tr("源文件在载入后已被外部修改；请重新载入后再保存。", "The source file changed after it was loaded; reload it before saving.");
+                            else
+                            {
+                                std::string bytes = draft.hadBom ? std::string("\xEF\xBB\xBF") + draft.text : draft.text;
+                                std::string writeError;
+                                if (!writeFileAtomic(textPath, bytes, &writeError))
+                                    draft.error = stringFormat(tr("保存失败：%s", "Save failed: %s"), writeError.c_str());
+                                else
+                                {
+                                    draft.originalBytes = std::move(bytes);
+                                    draft.existed = true;
+                                    draft.dirty = false;
+                                    draft.error.clear();
+                                    requestRender();
+                                    setMessage(tr("文字来源已保存", "Text source saved"), false);
+                                }
+                            }
+                        }
+                        catch (const std::exception& e)
+                        {
+                            draft.error = stringFormat(tr("文字不是有效 UTF-8：%s", "Text is not valid UTF-8: %s"), e.what());
+                        }
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button(tr("重新载入", "Reload")))
+                    loadDraft();
+                ImGui::SameLine();
+                if (ImGui::Button(tr("关闭编辑器", "Close editor")))
+                    draft.open = false;
+                if (draft.dirty)
+                    ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.2f, 1.0f), "%s",
+                        tr("有未保存的文件修改。", "There are unsaved file edits."));
+            }
+            else
+            {
+                if (ImGui::Button(tr("重新载入", "Reload")))
+                    loadDraft();
+                ImGui::SameLine();
+                if (ImGui::Button(tr("关闭编辑器", "Close editor")))
+                    draft.open = false;
+            }
+            if (!draft.error.empty())
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", draft.error.c_str());
+        }
+    }
+
     ImGui::Spacing();
     ImGui::TextUnformatted(page.text_file.empty() ? tr("要生成的字", "Characters") : tr("文件文字（去重预览）", "File characters (unique)"));
-    helpMarker("要生成的字（UTF-8），重复的字只生成一次，换行符不生成。需要用码点补充的字（chars 字段）请在配置文件里填写。"
+    helpMarker("要生成的字（UTF-8），重复的字只生成一次，换行符不生成。额外码点可在下方列表添加、删除和排序。"
                "文件预览只显示该文件内去重后的文字；最终生成时还会与 chars 及其他页面一起去重，并匹配可用字体。",
                "Characters to generate (UTF-8). Duplicates are generated once and line breaks are skipped. "
-               "Code points (the chars field) can be added in the config file. The file preview deduplicates this "
+               "Add, remove or reorder extra code points in the list below. The file preview deduplicates this "
                "file only; generation also deduplicates against chars and other pages and matches available fonts.");
     if (m_result.valid && m_result.page == m_showPage)
         ImGui::TextDisabled(tr("已生成 %d 个字", "%d glyphs"), (int)m_result.glyphs.size());
@@ -830,6 +1044,101 @@ void Editor::drawTextSection(bool& refresh)
                 ensureGlyphs(source->text);
                 std::string preview = source->text;
                 ImGui::InputTextMultiline("##file_characters", &preview, ImVec2(-FLT_MIN, fontSize * 6.0f), ImGuiInputTextFlags_ReadOnly);
+            }
+        }
+    }
+
+    const std::string charsHeader = stringFormat(tr("额外 Unicode 码点（%zu）###page_chars", "Extra Unicode code points (%zu)###page_chars"), page.chars.size());
+    if (ImGui::CollapsingHeader(charsHeader.c_str()))
+    {
+        ImGui::TextWrapped("%s", tr("这些码点会补充到文字来源。可粘贴字符，或输入 U+1F60A、0x1F60A 等编码；支持逗号分隔。",
+            "These code points are added to the text source. Paste characters or enter values such as U+1F60A or 0x1F60A; comma-separated values are supported."));
+        ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 4.5f);
+        const bool addOnEnter = ImGui::InputTextWithHint("##new_codepoints",
+            tr("字符或 U+XXXX", "Characters or U+XXXX"), &m_newCharsInput, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("添加码点", "Add code points")) || addOnEnter)
+        {
+            std::vector<uint32_t> additions;
+            if (parseCharsInput(m_newCharsInput, additions, m_newCharsError))
+            {
+                size_t added = 0;
+                for (const uint32_t cp : additions)
+                {
+                    if (std::find(page.chars.begin(), page.chars.end(), cp) == page.chars.end())
+                    {
+                        page.chars.push_back(cp);
+                        ++added;
+                    }
+                }
+                if (added > 0)
+                {
+                    refresh = true;
+                    m_newCharsInput.clear();
+                    m_newCharsError.clear();
+                }
+                else
+                    m_newCharsError = tr("输入的码点已全部存在。", "All entered code points are already present.");
+            }
+        }
+        if (!m_newCharsError.empty())
+            ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f), "%s", m_newCharsError.c_str());
+
+        if (page.chars.empty())
+            ImGui::TextDisabled("%s", tr("没有额外码点。", "No extra code points."));
+        else
+        {
+            int moveFrom = -1;
+            int moveTo = -1;
+            int removeIndex = -1;
+            ImGui::BeginChild("##codepoint_list", ImVec2(0, fontSize * 8.0f), true);
+            if (ImGui::BeginTable("##codepoint_table", 4,
+                ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+            {
+                ImGui::TableSetupColumn(tr("码点", "Code point"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn(tr("字符", "Character"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("##order", ImGuiTableColumnFlags_WidthFixed, fontSize * 4.5f);
+                ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, fontSize * 4.0f);
+                ImGui::TableHeadersRow();
+                for (size_t i = 0; i < page.chars.size(); ++i)
+                {
+                    ImGui::PushID((int)i);
+                    const uint32_t cp = page.chars[i];
+                    const std::string label = font_tools::unicodeLabel(cp).empty()
+                        ? stringFormat("U+%08X (%s)", cp, tr("无效", "invalid"))
+                        : font_tools::unicodeLabel(cp);
+                    const std::string character = cp < 0x20 || cp == 0x7F
+                        ? tr("（控制字符）", "(control character)") : font_tools::encodeUtf8(cp);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(label.c_str());
+                    ImGui::TableNextColumn();
+                    ensureGlyphs(character);
+                    ImGui::TextUnformatted(character.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::BeginDisabled(i == 0);
+                    if (ImGui::ArrowButton("##up", ImGuiDir_Up)) { moveFrom = (int)i; moveTo = (int)i - 1; }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(i + 1 == page.chars.size());
+                    if (ImGui::ArrowButton("##down", ImGuiDir_Down)) { moveFrom = (int)i; moveTo = (int)i + 1; }
+                    ImGui::EndDisabled();
+                    ImGui::TableNextColumn();
+                    if (ImGui::SmallButton(tr("删除", "Remove"))) removeIndex = (int)i;
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndChild();
+            if (moveFrom >= 0)
+            {
+                std::swap(page.chars[(size_t)moveFrom], page.chars[(size_t)moveTo]);
+                refresh = true;
+            }
+            if (removeIndex >= 0)
+            {
+                page.chars.erase(page.chars.begin() + removeIndex);
+                refresh = true;
             }
         }
     }

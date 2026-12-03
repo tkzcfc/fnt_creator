@@ -98,8 +98,8 @@ First create a UTF-8 file containing your characters, such as `texts/characters.
 
 - Files must be **UTF-8**, optionally with a UTF-8 BOM. The whole file is read as text; JSON or CSV fields are not extracted.
 - A nonempty `text_file` **replaces** the page's inline `text`. Clear the path or choose **Use inline text** to switch back. `chars` can still supply additional Unicode codepoints.
-- Characters are deduplicated by Unicode codepoint in first-occurrence order. CR / LF are skipped; spaces are kept. The source file is never modified, and its contents are not written into the project JSON.
-- Click **Reload** to refresh the preview. Every export rereads the file. Missing files, invalid UTF-8, UTF-16 / UTF-32, and embedded NUL produce errors. A source read failure does not use stale cached text or overwrite the previous set of exported files.
+- Characters are deduplicated by Unicode codepoint in first-occurrence order. CR / LF are skipped; spaces are kept. Open **Edit source file here** to edit the text, then choose **Save to source file** to write it back explicitly. The editor preserves an existing UTF-8 BOM; file contents are not copied into the project JSON.
+- Click **Reload** to refresh the preview. Every export rereads the file. Missing files, invalid UTF-8, UTF-16 / UTF-32, and embedded NUL produce errors. A source read failure does not use stale cached text or overwrite the previous set of exported files. Saving is blocked if the file changed externally since it was loaded; reload it first.
 - An empty file does not restore default characters. Generation fails if no page has any glyphs to generate.
 
 ### Relative paths
@@ -151,7 +151,7 @@ The top **Tools** menu provides six windows:
 
 The finder, text analysis, and comparison windows have independent size, bold, italic, underline, and strikethrough controls. Comparison synthesizes bold/italic when needed while keeping the selected face fixed. These tool styles do not change the project's `text_style`.
 
-In the browser, select a character to copy the character, its `U+XXXX` label, or a JSON escape fragment without surrounding quotes; for example, `😊` becomes `\uD83D\uDE0A`. Surrogate code units are not independent browsable characters. **Add to selected page** appends the code point to that page's `chars`, avoiding duplicate `chars` entries. It also works with `text_file` and never edits the source file; NUL, CR, and LF cannot be added. **Add / edit mapping** opens a draft that still requires **Apply mappings**. Add the source separately if it is not already in the page's character sources. Save the project to persist these configuration changes.
+In the browser, select a character to copy the character, its `U+XXXX` label, or a JSON escape fragment without surrounding quotes; for example, `😊` becomes `\uD83D\uDE0A`. Surrogate code units are not independent browsable characters. **Add to selected page** appends the code point to that page's `chars`, avoiding duplicate `chars` entries. It also works with `text_file`. The **Extra Unicode code points** list under Content lets you paste characters or `U+XXXX` values, inspect, remove, and reorder entries. NUL, CR, and LF cannot be added. **Add / edit mapping** opens a draft that still requires **Apply mappings**. Add the source separately if it is not already in the page's character sources. Save the project to persist these configuration changes.
 
 Inspection reports are read-only snapshots of the configuration and files read by a background task. Rescan after changing the configuration, fonts, text files, or exports. Project page indices start at `0`; export inspection uses FNT page IDs. The tools do not repair files or guarantee full compatibility with the consuming application; multiple texture pages produce a Cocos compatibility warning.
 

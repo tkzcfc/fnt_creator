@@ -194,6 +194,17 @@ private:
 		std::vector<TextFileInfo> textFiles;
 		std::string error;
 	};
+	struct TextFileEditDraft
+	{
+		bool loaded = false;
+		bool open = false;
+		bool existed = false;
+		bool hadBom = false;
+		bool dirty = false;
+		std::string originalBytes;
+		std::string text;
+		std::string error;
+	};
 
 	// 生成：编辑模式只生成当前显示的页
 	GLFWwindow* m_renderContextWindow = nullptr;
@@ -211,6 +222,9 @@ private:
 
 	RenderResult m_result;
 	std::unique_ptr<Texture> m_texture;
+	std::unordered_map<std::string, TextFileEditDraft> m_textFileDrafts;
+	std::string m_newCharsInput;
+	std::string m_newCharsError;
 
 	// 图集视图
 	float m_atlasZoom = 1.0f;
