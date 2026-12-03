@@ -86,9 +86,8 @@ void normalizeConfig(GenerateConfig& config)
     config.spacing_glyph_x = std::max(config.spacing_glyph_x, 0);
     config.spacing_glyph_y = std::max(config.spacing_glyph_y, 0);
     config.mapping_text_spacing = std::clamp(config.mapping_text_spacing, -1000, 1000);
-    if (config.mapping_effect_scope != "legacy" && config.mapping_effect_scope != "per_character" &&
-        config.mapping_effect_scope != "whole_phrase")
-        config.mapping_effect_scope = "legacy";
+    if (config.mapping_effect_scope != "per_character" && config.mapping_effect_scope != "whole_phrase")
+        config.mapping_effect_scope = "per_character";
 
     config.padding_left = std::max(config.padding_left, 0);
     config.padding_right = std::max(config.padding_right, 0);

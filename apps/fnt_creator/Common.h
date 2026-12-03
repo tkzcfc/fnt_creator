@@ -187,8 +187,8 @@ struct GenerateConfig
         spacing_glyph_y = 1;
         auto_spacing = false;
         auto_line_height = false;
-        // Keep the pre-feature rendering behavior for older projects.
-        mapping_effect_scope = "legacy";
+        // Apply effects separately to each replacement character by default.
+        mapping_effect_scope = "per_character";
         mapping_text_spacing = 0;
         line_spacing = 0;
         glyph_padding_xadvance = 0;
@@ -233,8 +233,7 @@ struct GenerateConfig
     bool auto_spacing;
     bool auto_line_height;
 
-    // How effects are composed across the replacement text of one character mapping.
-    // legacy preserves the prior per-scalar silhouette with phrase-wide gradients.
+    // Apply effects separately per replacement scalar or to the combined mapped phrase.
     std::string mapping_effect_scope;
     // Pixels inserted between rendered scalars in non-empty mapping replacement text.
     int mapping_text_spacing;

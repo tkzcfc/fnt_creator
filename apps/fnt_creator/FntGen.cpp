@@ -720,7 +720,8 @@ void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCan
 
         const bool groupedPhrase = config.mapping_effect_scope == "whole_phrase" &&
             glyphInfo.runs.size() > 1 && glyphInfo.phrasePathValid;
-        const bool perCharacter = config.mapping_effect_scope == "per_character" && !glyphInfo.runs.empty();
+        const bool perCharacter = (config.mapping_effect_scope == "per_character" || !glyphInfo.phrasePathValid) &&
+            !glyphInfo.runs.empty();
         if (groupedPhrase)
         {
             // Draw the union silhouette once so adjacent mapped scalars share one outline and one effect field.
@@ -746,7 +747,7 @@ void FntGen::drawGlyphs(const GenerateConfig& config, const FntPage& page, SkCan
         }
         else
         {
-            // Legacy mode deliberately preserves the previous scalar geometry and phrase-wide gradient bounds.
+            // Non-mapped glyphs keep the standard glyph drawing path.
             if (paints.hasOutline)
             {
                 for (auto& shadowPaint : paints.outlineShadows)

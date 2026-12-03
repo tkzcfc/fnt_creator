@@ -361,12 +361,12 @@ namespace
             require(rows[i].character == expected.character && rows[i].text == expected.text && rows[i].fonts == expected.fonts,
                 "Mapping serialization corrupted Unicode, replacement text or fallback ordering");
         }
-        GenerateConfig legacy;
-        const std::string legacyJson = R"({"pages":[{"text":"A","fonts":[]}]})";
-        ajson::load_from_buff(legacy, legacyJson.c_str(), legacyJson.size());
-        require(legacy.pages.size() == 1 && legacy.pages[0].character_mappings.empty() &&
-            legacy.mapping_effect_scope == "legacy" && legacy.mapping_text_spacing == 0,
-            "Legacy config did not preserve mapping behavior defaults");
+        GenerateConfig defaults;
+        const std::string defaultJson = R"({"pages":[{"text":"A","fonts":[]}]})";
+        ajson::load_from_buff(defaults, defaultJson.c_str(), defaultJson.size());
+        require(defaults.pages.size() == 1 && defaults.pages[0].character_mappings.empty() &&
+            defaults.mapping_effect_scope == "per_character" && defaults.mapping_text_spacing == 0,
+            "Mapping behavior defaults were not applied");
     }
 
     void checkInvalidMappingsPreserveOutput(const fs::path& fixture)

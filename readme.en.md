@@ -133,6 +133,7 @@ Edit mappings under **Content & fonts**, or add `character_mappings` to a page:
 - A nonempty `text` replaces the rendered content. Omit it or leave it empty to override only the fonts. Replacement text may contain multiple scalars, but no line breaks. Mappings do not apply recursively.
 - Each replacement character tries **mapping fonts → page fonts → system fallback**. A replacement may therefore use several fonts. Missing replacement glyphs fail generation instead of silently producing an incomplete substitution.
 - BMFont retains the source character ID: `B → Hello` exports one `id=66` cell, with the advance and effect bounds of the entire replacement. Rendering `B` in the consuming application displays that cell.
+- Under **Character spacing**, choose whether effects apply to each replacement character or to the mapped phrase as a whole, and adjust the pixel gap between replacement characters. Glyphs without vector outlines use per-character drawing in whole-phrase mode too.
 - `fonts/` (a trailing slash is optional) recursively loads `.ttf`, `.otf`, `.ttc`, and `.otc` files in sorted path order, expanded at that position in the list. `fonts/*.ttf` or `fonts/Name?.otf` matches only that directory; `*` and `?` are supported, `**` is not. List order determines priority.
 - Rendering is per Unicode scalar; complex-script shaping and multi-codepoint emoji composition are not performed.
 
@@ -187,6 +188,7 @@ Omitted JSON fields use defaults. Start with the basic example or a project save
 | `pages[].chars` | Additional Unicode codepoints; `[8364]` adds `€`, for example |
 | `pages[].fonts` | Font paths or names, tried in order before system fallback |
 | `pages[].character_mappings` | Per-character replacement text and priority fonts: `character`, `text`, and `fonts` |
+| `mapping_effect_scope` / `mapping_text_spacing` | Apply mapped text effects per character or to the whole phrase; set the inter-character gap in pixels (default `0`) |
 | `pages[].fixed_width_alignment` | Use the largest advance on the page for all glyphs; useful for digits |
 | `auto_spacing` / `auto_line_height` | Include effect extents in advances / line height; enabled in new projects and the example, disabled when absent from legacy configs |
 | `glyph_padding_xadvance` / `line_spacing` | Additional character / line spacing; may be negative |
