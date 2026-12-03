@@ -17,8 +17,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include "Utils.h"
 #include "UiFont.h"
+#include "BuiltinPresets.h"
 
 namespace fs = std::filesystem;
 using namespace editor_io;
@@ -852,30 +854,106 @@ void Editor::finishExport(const ExportResult& result)
 void Editor::refreshPresets()
 {
     fs::path current;
+    std::string currentBuiltinKey;
     if (m_currentPreset >= 0 && m_currentPreset < (int)m_presets.size())
-        current = m_presets[m_currentPreset].path;
+    {
+        const auto& selected = m_presets[m_currentPreset];
+        current = selected.path;
+        if (selected.builtin)
+            currentBuiltinKey = selected.builtinKey;
+    }
 
-    std::vector<fs::path> dirs;
-    if (!m_configPath.empty())
-        dirs.push_back(configDir());
-    dirs.push_back(getExecutableDir());
-    m_presets = listPresets(dirs);
+    std::vector<PresetEntry> refreshed;
+    std::set<std::string> names;
+    for (const auto& builtin : editor_presets::all())
+    {
+        PresetEntry entry;
+        entry.name = (m_language == "zh" && m_chinese) ? builtin.nameZh : builtin.nameEn;
+        entry.builtin = true;
+        entry.builtinKey = builtin.id;
+        entry.content = builtin.json;
+        names.insert(entry.name);
+        refreshed.push_back(std::move(entry));
+    }
+    std::set<std::string> builtinStyleSignatures;
+    for (const auto& builtin : editor_presets::all())
+    {
+        PresetFile preset;
+        std::string ignoredError;
+        if (loadJsonString(builtin.json, preset, &ignoredError))
+        {
+            normalizeTextStyle(preset.text_style);
+            builtinStyleSignatures.insert(toJsonString(preset.text_style));
+        }
+    }
+
+    const fs::path executableDir = getExecutableDir();
+    std::vector<PresetEntry> filePresets;
+    if (!executableDir.empty())
+        filePresets = listPresets({ executableDir });
+    if (!m_configPath.empty() && executableDir.empty())
+    {
+        filePresets = listPresets({ configDir() });
+    }
+    else if (!m_configPath.empty() && configDir() != executableDir)
+    {
+        auto projectPresets = listPresets({ configDir() }, false);
+        filePresets.insert(filePresets.end(), std::make_move_iterator(projectPresets.begin()),
+            std::make_move_iterator(projectPresets.end()));
+    }
+    else if (executableDir.empty())
+    {
+        filePresets = listPresets({ configDir() });
+    }
+
+    for (auto& entry : filePresets)
+    {
+        PresetFile metadata;
+        std::string content;
+        std::string ignoredError;
+        if (readFile(entry.path, content) && loadJsonString(content, metadata, &ignoredError))
+        {
+            const fs::path legacyExecutablePresets = (executableDir / "presets").lexically_normal();
+            if (!executableDir.empty() && entry.path.parent_path().lexically_normal() == legacyExecutablePresets)
+            {
+                TextStyle style = metadata.text_style;
+                normalizeTextStyle(style);
+                // Older releases shipped built-in JSON files beside the
+                // executable. Keep customized legacy files, but avoid showing
+                // the unchanged copies next to the compiled-in catalog.
+                if (builtinStyleSignatures.count(toJsonString(style)) != 0)
+                    continue;
+            }
+            const std::string& localized = (m_language == "zh" && m_chinese) ? metadata.name_zh : metadata.name_en;
+            if (!localized.empty())
+                entry.name = localized;
+        }
+        const std::string displayName = entry.name;
+        for (int n = 2; names.count(entry.name) != 0; ++n)
+            entry.name = displayName + " (" + std::to_string(n) + ")";
+        names.insert(entry.name);
+        refreshed.push_back(std::move(entry));
+    }
+    m_presets = std::move(refreshed);
 
     m_currentPreset = -1;
     for (size_t i = 0; i < m_presets.size(); ++i)
     {
-        if (!current.empty() && m_presets[i].path == current)
+        if ((!current.empty() && m_presets[i].path == current)
+            || (!currentBuiltinKey.empty() && m_presets[i].builtin && m_presets[i].builtinKey == currentBuiltinKey))
             m_currentPreset = (int)i;
     }
 }
 
 fs::path Editor::presetSaveDir() const
 {
-    // 程序目录可能没有写权限（例如安装到系统目录），优先保存到配置文件所在目录
-    fs::path base = m_configPath.empty() ? getExecutableDir() : configDir();
-    if (base.empty())
-        base = configDir();
-    return base / "presets";
+    // Built-in resources live beside the executable. User-created presets are
+    // kept in the same resources/presets directory so the editor can discover
+    // them on its next refresh. If the executable location is unavailable,
+    // fall back to the project directory.
+    if (const fs::path executableDir = getExecutableDir(); !executableDir.empty())
+        return executableDir / "resources" / "presets";
+    return configDir() / "resources" / "presets";
 }
 
 void Editor::applyPreset(size_t index)
@@ -884,24 +962,34 @@ void Editor::applyPreset(size_t index)
         return;
     const auto& entry = m_presets[index];
 
-    std::string content;
-    if (!readFile(entry.path, content))
-    {
-        setMessage(stringFormat(tr("无法读取预设：%s", "Can't read preset: %s"), pathToUtf8(entry.path).c_str()), true);
-        return;
-    }
-    if (content.find("\"text_style\"") == std::string::npos)
-    {
-        setMessage(stringFormat(tr("不是预设文件（没有 text_style）：%s", "Not a preset file (no text_style): %s"), pathToUtf8(entry.path).c_str()), true);
-        return;
-    }
-
     PresetFile preset;
     std::string error;
-    if (!loadJson(entry.path, preset, &error))
+    if (entry.builtin)
     {
-        setMessage(stringFormat(tr("预设格式错误：%s（%s）", "Invalid preset: %s (%s)"), pathToUtf8(entry.path).c_str(), error.c_str()), true);
-        return;
+        if (!loadJsonString(entry.content, preset, &error))
+        {
+            setMessage(stringFormat(tr("内置预设格式错误：%s（%s）", "Invalid built-in preset: %s (%s)"), entry.name.c_str(), error.c_str()), true);
+            return;
+        }
+    }
+    else
+    {
+        std::string content;
+        if (!readFile(entry.path, content))
+        {
+            setMessage(stringFormat(tr("无法读取预设：%s", "Can't read preset: %s"), pathToUtf8(entry.path).c_str()), true);
+            return;
+        }
+        if (content.find("\"text_style\"") == std::string::npos)
+        {
+            setMessage(stringFormat(tr("不是预设文件（没有 text_style）：%s", "Not a preset file (no text_style): %s"), pathToUtf8(entry.path).c_str()), true);
+            return;
+        }
+        if (!loadJsonString(content, preset, &error))
+        {
+            setMessage(stringFormat(tr("预设格式错误：%s（%s）", "Invalid preset: %s (%s)"), pathToUtf8(entry.path).c_str(), error.c_str()), true);
+            return;
+        }
     }
     normalizeTextStyle(preset.text_style);
 
@@ -947,6 +1035,8 @@ void Editor::saveCurrentAsPreset(bool overwrite)
 
     PresetFile preset;
     preset.text_style = m_config.text_style;
+    preset.name_zh = name;
+    preset.name_en = name;
     std::string error;
     if (!saveJson(path, preset, &error))
     {

@@ -11,7 +11,7 @@ A bitmap font editor with live previews. Export fonts and text effects as **BMFo
 ## Features
 
 - **Live editing:** atlas and typeset previews with zoom, pan, resizable panels, and separate viewing modes.
-- **Text effects:** 26 built-in presets, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus Expert mode for layered effects.
+- **Text effects:** 26 built-in presets with localized Chinese and English names, a quick composer for gradients, outlines, shadows, glow, and 3D extrusion, plus Expert mode for layered effects.
 - **Character sources:** enter text directly or read a UTF-8 file; remove duplicates while preserving first-occurrence order, including CJK and other Unicode characters.
 - **Font fallback and character mappings:** ordered font files, family names, or directories; override replacement text and fallback fonts for individual characters.
 - **Font and export inspection:** find fonts, analyze text, check project coverage and existing exports, browse Unicode characters, and compare font faces.
@@ -63,7 +63,7 @@ There are 10 configurations: the minimal basic example, eight focused feature ex
 
 See the [example guide (Chinese)](example/README.md) for commands, output filenames, and individual notes. CJK and emoji glyphs depend on installed fonts. The multipage examples demonstrate configuration features and are outside the current Cocos compatibility target.
 
-Built-in effects can also be selected directly in the editor. Their source files live in [resources/presets/](resources/presets/). The build copies them to `presets/` next to the executable; include that directory when distributing the application.
+The 26 built-in effects and their Chinese / English names are compiled into [BuiltinPresets.cpp](apps/fnt_creator/BuiltinPresets.cpp), so no separate built-in preset files need to ship. `resources/presets/` keeps one editable example and is copied beside the executable; player-created presets are saved there and loaded dynamically.
 
 ### Generate from the command line
 
@@ -170,7 +170,7 @@ Export pixel inspection limits each PNG and that page's cumulative glyph-cell sc
 | Inspect anchors | **Anchor** for coordinates and the grid; drag the yellow cross or Alt-drag the text |
 | Select the renderer | **Settings → Renderer**; CPU is used if GPU rendering is unavailable or the atlas is too large |
 
-Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor also loads a `presets/` directory next to the project and saves custom presets there. Quick composer settings remain a draft until applied; use **Expert mode** for complex gradients and layered shadows.
+Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor dynamically loads user presets from `resources/presets/` beside the executable and remains compatible with `presets/` beside a project config. Preset JSON can optionally set `name_zh` and `name_en` for localized display names; presets saved by the editor use the entered name for both languages. Quick composer settings remain a draft until applied; use **Expert mode** for complex gradients and layered shadows.
 
 Language and panel layout are stored in the system user configuration directory, separately from the font project. English and Simplified Chinese are built into the editor; optional `resources/locales/en.json` and `zh.json` files override matching built-in strings, while omitted entries keep their built-in text. The UI uses an available system CJK font; override it with `FNT_CREATOR_UI_FONT` if needed. See [`resources/locales/README.md`](resources/locales/README.md) to add another UI language with one UTF-8 JSON file. Untranslated entries fall back to English, and builds copy locale files to `locales/` beside the executable.
 
@@ -232,7 +232,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-The executable and `presets/` directory are written to `build/Bin/Release/`. On macOS, set `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64` if needed; universal builds are not supported. For offline builds, use `-DSKIA_DIR=/path/to/skia` to select an extracted prebuilt package.
+The executable and the `resources/presets/` example directory are written to `build/Bin/Release/`. On macOS, set `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64` if needed; universal builds are not supported. For offline builds, use `-DSKIA_DIR=/path/to/skia` to select an extracted prebuilt package.
 
 The [GitHub Actions workflow](.github/workflows/build.yml) builds Linux, macOS, and Windows targets for x64 / arm64, selected by platform or a custom target list. The Linux arm64 Skia package uses OpenGL ES and falls back to CPU rendering under desktop OpenGL.
 

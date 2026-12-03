@@ -24,6 +24,10 @@ from cocos_layout_sim import ink_box, parse_fnt, read_png
 
 ROOT = Path(__file__).resolve().parents[1]
 PRESETS = ROOT / 'resources' / 'presets'
+BUILTINS = ROOT / 'apps' / 'fnt_creator' / 'BuiltinPresets.cpp'
+BUILTIN_RE = re.compile(
+    r'constexpr BuiltinPreset k_(\w+)\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*'
+    r'R"FNT_PRESET\((.*?)\)FNT_PRESET"', re.DOTALL)
 COLOR = re.compile(r'#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\Z')
 STYLE_FIELDS = {
     'font_size', 'color', 'blend_mode', 'shadows', 'effect', 'background_color',
@@ -129,23 +133,34 @@ def validate_style(style):
 
 
 def load_presets():
-    paths = sorted(PRESETS.glob('*.json'))
-    check(bool(paths), 'no shipped presets found')
+    source = BUILTINS.read_text(encoding='utf-8')
+    entries = BUILTIN_RE.findall(source)
+    check(bool(entries), 'no built-in presets found in C++ source')
     result = {}
-    for path in paths:
+    for _symbol, preset_id, name_zh, _name_en, raw_json in entries:
         try:
-            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            data = json.loads(raw_json)
             check(isinstance(data, dict) and 'text_style' in data, 'preset is missing text_style')
             validate_style(data['text_style'])
-            result[path.stem] = data['text_style']
+            check(preset_id and name_zh, 'built-in preset id and localized name must be nonempty')
+            check(name_zh not in result, f'duplicate built-in preset name: {name_zh}')
+            result[name_zh] = data['text_style']
         except (ValueError, TypeError) as exc:
-            raise ValueError(f'{path.name}: {exc}') from exc
+            raise ValueError(f'{preset_id}: {exc}') from exc
     return result
 
 
 class PresetValidationTests(unittest.TestCase):
     def test_all_shipped_presets(self):
-        self.assertTrue(load_presets())
+        self.assertEqual(len(load_presets()), 26)
+
+    def test_one_editable_localized_json_example_is_shipped(self):
+        paths = list(PRESETS.glob('*.json'))
+        self.assertEqual([path.name for path in paths], ['example.json'])
+        data = json.loads(paths[0].read_text(encoding='utf-8'))
+        self.assertEqual(data['name_zh'], '复古像素示例')
+        self.assertEqual(data['name_en'], 'Retro Pixel Example')
+        validate_style(data['text_style'])
 
     def test_example_uses_current_config_schema(self):
         example = json.loads((ROOT / 'example' / 'config.json').read_text(encoding='utf-8'))

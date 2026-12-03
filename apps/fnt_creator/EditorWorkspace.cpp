@@ -212,6 +212,7 @@ void Editor::savePreferences()
 
 void Editor::setLanguage(const std::string& language)
 {
+    const std::string previous = m_language;
     for (const auto& available : m_languages)
     {
         if (available.id != language)
@@ -221,6 +222,8 @@ void Editor::setLanguage(const std::string& language)
         m_language = available.id;
         break;
     }
+    if (m_language != previous)
+        refreshPresets();
     // 瞬时消息使用生成时的语言，切换时清空，下一条消息会使用新语言。
     m_message.clear();
     m_preferencesChanged = true;

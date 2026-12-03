@@ -143,6 +143,9 @@ namespace editor_io
     bool writeFileAtomic(const fs::path& path, const std::string& content, std::string* error);
 
     template<typename T>
+    bool loadJsonString(const std::string& content, T& value, std::string* error);
+
+    template<typename T>
     bool loadJson(const fs::path& path, T& value, std::string* error)
     {
         std::string content;
@@ -152,6 +155,12 @@ namespace editor_io
                 *error = "can't open file";
             return false;
         }
+        return loadJsonString(content, value, error);
+    }
+
+    template<typename T>
+    bool loadJsonString(const std::string& content, T& value, std::string* error)
+    {
         size_t offset = 0;
         if (content.size() >= 3 && (unsigned char)content[0] == 0xEF && (unsigned char)content[1] == 0xBB && (unsigned char)content[2] == 0xBF)
             offset = 3;
@@ -185,13 +194,17 @@ namespace editor_io
 
     struct PresetEntry
     {
-        // 显示的名字（文件名去掉 .json，同名时加上序号）
+        // 显示的名字（内置预设使用本地化名称，文件预设使用文件名）
         std::string name;
         fs::path path;
+        // Built-in entries carry their JSON payload in memory and have no path.
+        bool builtin = false;
+        std::string builtinKey;
+        std::string content;
     };
 
-    // 列出各目录下 presets/ 中的 json 文件，按目录顺序、文件名排序，同一个文件只列一次
-    std::vector<PresetEntry> listPresets(const std::vector<fs::path>& baseDirs);
+    // 列出各目录下 presets/ 中的 json 文件；可选读取 resources/presets/。排序并按路径去重。
+    std::vector<PresetEntry> listPresets(const std::vector<fs::path>& baseDirs, bool includeResourcePresets = true);
 
     // 预设名能否作为文件名（不能为空，不能含路径分隔符和 Windows 不允许的字符）
     bool isValidPresetName(const std::string& name);

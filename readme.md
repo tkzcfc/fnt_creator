@@ -11,7 +11,7 @@
 ## 能做什么
 
 - **边调边看**：图集与排版双预览，支持缩放、平移、可拖动分隔条和单独查看。
-- **快速制作字效**：26 个内置预设；快捷组合渐变、描边、投影、外发光和立体厚度；专家模式可继续精调多层效果。
+- **快速制作字效**：26 个内置预设，名称支持中英文切换；快捷组合渐变、描边、投影、外发光和立体厚度；专家模式可继续精调多层效果。
 - **管理所需文字**：直接输入，或从 UTF-8 文件读取；按首次出现的顺序去重，支持中文与其他 Unicode 字符。
 - **字体回退与字符映射**：按顺序使用字体文件、字体名或目录；可为单个字符指定替换文字和独立后备字体。
 - **字体与导出检查工具**：查找字体、分析文本、检查项目缺字与已有导出，浏览 Unicode 字符并对比多个字体。
@@ -63,7 +63,7 @@ Windows 对应命令为 `..\build\Bin\Release\fnt_creator.exe config.json --gui`
 
 逐例运行方式、输出文件及注意事项见 [示例使用指南](example/README.md)。中文和 Emoji 的实际字形取决于本机字体；多页示例用于演示配置，不适合当前 Cocos 兼容目标。
 
-内置字效还可直接在编辑器中选择，源文件位于 [resources/presets/](resources/presets/)，构建时自动复制到可执行文件旁的 `presets/`；分发程序时请一并保留该目录。
+26 个内置字效及中英文名称编译在 [BuiltinPresets.cpp](apps/fnt_creator/BuiltinPresets.cpp) 中，无需单独分发内置预设文件。`resources/presets/` 只保留一份可编辑示例；构建时复制到可执行文件旁的 `resources/presets/`，玩家创建的预设会保存并从这里动态读取。
 
 ### 命令行生成
 
@@ -170,7 +170,7 @@ fnt_creator config.json
 | 检查排版锚点 | 「锚点」设置坐标 / 九宫格，也可拖动黄色十字或 Alt + 拖动文字 |
 | 调整渲染设备 | 「设置 → 渲染设备」，GPU 不可用或图集过大时回退到 CPU |
 
-应用预设只替换 `text_style`，不会改文字、字体列表和输出设置；一键风格可选择保留当前字号。编辑器还会读取配置文件旁的 `presets/`，自定义预设也保存到该位置。快捷组合在点击应用前只修改草稿，复杂渐变和多层阴影可在「专家模式」中处理。
+应用预设只替换 `text_style`，不会改文字、字体列表和输出设置；一键风格可选择保留当前字号。编辑器会动态读取可执行文件旁 `resources/presets/` 的用户预设，也兼容配置文件旁的 `presets/`。预设 JSON 可选填写 `name_zh` 和 `name_en` 来切换显示名称；编辑器保存的预设默认将输入名称同时用于中英文。快捷组合在点击应用前只修改草稿，复杂渐变和多层阴影可在「专家模式」中处理。
 
 语言和面板布局独立保存在系统用户配置目录，不会写入字体项目。中文和英文文案内置于编辑器；`resources/locales/zh.json` 或 `en.json` 可覆盖对应语言的部分内置文案，未覆盖项仍使用内置文案。添加其他语言的方法见 [`resources/locales/README.md`](resources/locales/README.md)：放入一个 UTF-8 JSON 文件即可，未翻译的条目会显示英文；构建会将语言文件复制到程序目录的 `locales/`。
 
@@ -232,7 +232,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-输出位于 `build/Bin/Release/`，包含可执行文件及 `presets/`。macOS 可追加 `-DCMAKE_OSX_ARCHITECTURES=arm64` 或 `x86_64`，不支持 universal。离线构建可通过 `-DSKIA_DIR=/path/to/skia` 指向解压后的预编译包。
+输出位于 `build/Bin/Release/`，包含可执行文件及示例目录 `resources/presets/`。macOS 可追加 `-DCMAKE_OSX_ARCHITECTURES=arm64` 或 `x86_64`，不支持 universal。离线构建可通过 `-DSKIA_DIR=/path/to/skia` 指向解压后的预编译包。
 
 [GitHub Actions 构建流程](.github/workflows/build.yml) 支持 Linux、macOS 和 Windows 的 x64 / arm64，可按平台或自定义目标列表构建。Linux arm64 的 Skia 包使用 OpenGL ES，桌面 OpenGL 下会回退到 CPU。
 

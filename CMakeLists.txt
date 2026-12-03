@@ -95,11 +95,11 @@ set_target_properties(${APP_NAME} PROPERTIES
     FOLDER "apps"
 )
 
-# 编辑器的效果预设：程序目录下的 presets/
+# 可编辑的预设示例及用户预设：二进制目录下的 resources/presets/
 add_custom_command(TARGET ${APP_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/resources/presets
-        $<TARGET_FILE_DIR:${APP_NAME}>/presets
+        $<TARGET_FILE_DIR:${APP_NAME}>/resources/presets
 )
 
 # Editor UI language resources. Add a JSON file under resources/locales/ to

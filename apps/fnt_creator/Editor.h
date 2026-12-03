@@ -24,12 +24,14 @@ struct EditorFontToolsState;
 struct EditorDiagnosticsState;
 namespace editor_extra_tools { class Windows; }
 
-// 预设文件只保存 text_style；读取时也只用 text_style（可以直接用完整的配置文件当预设）
+// 预设文件保存效果及可选的本地化显示名；完整项目文件仍可作为预设读取。
 struct PresetFile
 {
+	std::string name_zh;
+	std::string name_en;
 	TextStyle text_style;
 };
-AJSON(PresetFile, text_style);
+AJSON(PresetFile, name_zh, name_en, text_style);
 
 // 应用偏好与字体项目配置独立保存。
 struct EditorPreferences

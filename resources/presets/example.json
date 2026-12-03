@@ -1,14 +1,16 @@
 {
+    "name_zh": "复古像素示例",
+    "name_en": "Retro Pixel Example",
     "text_style": {
         "font_size": 48,
-        "color": "#F5F1FFFF",
+        "color": "#DDF5B3FF",
         "blend_mode": "SrcOver",
         "background_color": "#00000000",
         "is_bold": true,
-        "is_italic": true,
-        "outline_thickness": 1,
+        "is_italic": false,
+        "outline_thickness": 2,
         "outline_thickness_render_scale": 2,
-        "outline_color": "#231A42FF",
+        "outline_color": "#273D32FF",
         "outline_blend_mode": "SrcOver",
         "effect": {
             "effect_type": "none"
@@ -18,20 +20,21 @@
         },
         "shadows": [
             {
-                "offsetx": -3,
-                "offsety": 0,
-                "blur_radius": 0,
-                "color": "#FF438BFF",
-                "blend_mode": "SrcOver"
-            },
-            {
                 "offsetx": 3,
-                "offsety": 0,
+                "offsety": 3,
                 "blur_radius": 0,
-                "color": "#30E2E7FF",
+                "color": "#273D32FF",
                 "blend_mode": "SrcOver"
             }
         ],
-        "outline_shadows": []
+        "outline_shadows": [
+            {
+                "offsetx": 3,
+                "offsety": 3,
+                "blur_radius": 0,
+                "color": "#14231FFF",
+                "blend_mode": "SrcOver"
+            }
+        ]
     }
 }

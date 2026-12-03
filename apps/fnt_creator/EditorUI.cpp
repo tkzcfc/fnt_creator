@@ -622,7 +622,12 @@ void Editor::drawPresetSection()
             if (ImGui::Selectable(m_presets[i].name.c_str(), (int)i == m_currentPreset))
                 applyPreset(i);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", pathToUtf8(m_presets[i].path).c_str());
+            {
+                const std::string source = m_presets[i].builtin
+                    ? tr("内置预设（编译到程序中）", "Built-in preset (compiled into the editor)")
+                    : pathToUtf8(m_presets[i].path);
+                ImGui::SetTooltip("%s", source.c_str());
+            }
             ImGui::PopID();
         }
         ImGui::EndCombo();
@@ -631,9 +636,9 @@ void Editor::drawPresetSection()
     if (ImGui::SmallButton(tr("刷新", "Refresh")))
         refreshPresets();
     helpMarker("选择预设只替换文字效果（text_style：字号、颜色、渐变、描边、阴影等），不改变页面、字体、字距和输出设置。"
-               "预设是程序目录和配置文件目录下 presets/ 里的 json 文件。",
+               "内置风格编译在程序中；自定义风格从可执行文件旁 resources/presets/ 或配置文件旁 presets/ 动态读取。",
                "Applying a preset only replaces text_style (size, colors, gradient, outline, shadows...). Pages, fonts, spacing and output are kept. "
-               "Presets are the json files in presets/ next to the program and the config file.");
+               "Built-in styles are compiled into the editor; custom JSON presets are loaded from resources/presets/ beside the executable or presets/ beside the config file.");
 
     if (m_styleBeforePreset)
     {
@@ -654,8 +659,8 @@ void Editor::drawPresetSection()
         saveCurrentAsPreset(false);
     const std::string saveDir = pathToUtf8(presetSaveDir());
     ensureGlyphs(saveDir);
-    helpMarker("把当前的文字效果（text_style）保存到 presets/ 目录。打开了配置文件时保存到配置文件所在目录，否则保存到程序目录。",
-               "Save the current text_style into presets/ next to the config file (or next to the program when no file is open).");
+    helpMarker("把当前的文字效果（text_style）保存到可执行文件旁的 resources/presets/，刷新后即可使用。",
+               "Save the current text_style into resources/presets/ beside the executable; refresh the list to use it.");
     ImGui::TextWrapped(tr("保存到：%s", "Saves to: %s"), saveDir.c_str());
 
     if (m_presetOverwritePending)

@@ -73,7 +73,12 @@ void Editor::drawStyleSection(bool& refresh)
                 }
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", editor_io::pathToUtf8(entry.path).c_str());
+            {
+                const std::string source = entry.builtin
+                    ? tr("内置预设（编译到程序中）", "Built-in preset (compiled into the editor)")
+                    : editor_io::pathToUtf8(entry.path);
+                ImGui::SetTooltip("%s", source.c_str());
+            }
             ImGui::PopID();
         }
         if (shown == 0)

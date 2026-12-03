@@ -115,7 +115,7 @@ namespace editor_io
         return true;
     }
 
-    std::vector<PresetEntry> listPresets(const std::vector<fs::path>& baseDirs)
+    std::vector<PresetEntry> listPresets(const std::vector<fs::path>& baseDirs, bool includeResourcePresets)
     {
         std::vector<PresetEntry> result;
         std::set<fs::path> visited;
@@ -127,36 +127,43 @@ namespace editor_io
                 continue;
 
             std::error_code ec;
-            const fs::path dir = base / "presets";
-            if (!fs::is_directory(dir, ec))
-                continue;
-
-            std::vector<fs::path> files;
-            for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+            std::vector<fs::path> relativeDirs = { fs::path("presets") };
+            if (includeResourcePresets)
+                relativeDirs.push_back(fs::path("resources") / "presets");
+            for (const fs::path& relativeDir : relativeDirs)
             {
-                const fs::path& p = it->path();
-                std::string ext = pathToUtf8(p.extension());
-                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-                if (ext != ".json" || !it->is_regular_file(ec))
-                    continue;
-                files.push_back(p);
-            }
-            std::sort(files.begin(), files.end());
-
-            for (auto& p : files)
-            {
-                fs::path canonical = fs::weakly_canonical(p, ec);
-                if (ec)
-                    canonical = p;
-                if (!visited.insert(canonical).second)
+                ec.clear();
+                const fs::path dir = base / relativeDir;
+                if (!fs::is_directory(dir, ec))
                     continue;
 
-                std::string name = pathToUtf8(p.stem());
-                std::string unique = name;
-                for (int n = 2; names.count(unique) != 0; ++n)
-                    unique = name + " (" + std::to_string(n) + ")";
-                names.insert(unique);
-                result.push_back(PresetEntry{ unique, p });
+                std::vector<fs::path> files;
+                for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+                {
+                    const fs::path& p = it->path();
+                    std::string ext = pathToUtf8(p.extension());
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+                    if (ext != ".json" || !it->is_regular_file(ec))
+                        continue;
+                    files.push_back(p);
+                }
+                std::sort(files.begin(), files.end());
+
+                for (auto& p : files)
+                {
+                    fs::path canonical = fs::weakly_canonical(p, ec);
+                    if (ec)
+                        canonical = p;
+                    if (!visited.insert(canonical).second)
+                        continue;
+
+                    std::string name = pathToUtf8(p.stem());
+                    std::string unique = name;
+                    for (int n = 2; names.count(unique) != 0; ++n)
+                        unique = name + " (" + std::to_string(n) + ")";
+                    names.insert(unique);
+                    result.push_back(PresetEntry{ unique, p, false, {}, {} });
+                }
             }
         }
         return result;
