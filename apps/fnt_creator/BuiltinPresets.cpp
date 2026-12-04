@@ -1421,7 +1421,7 @@ namespace editor_presets
                     "font_size": 40,
                     "color": "#FFFFFFFF",
                     "blend_mode": "SrcOver",
-                    "background_color": "#CE626232",
+                    "background_color": "#CE626200",
                     "is_bold": false,
                     "is_italic": false,
                     "outline_thickness": 5,

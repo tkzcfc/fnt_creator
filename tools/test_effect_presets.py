@@ -172,7 +172,7 @@ class PresetValidationTests(unittest.TestCase):
             with self.subTest(preset=name):
                 style = presets[name]
                 self.assertTrue(40 <= style['font_size'] <= 64)
-                background = '#CE626232' if name == '赛博霓虹' else '#00000000'
+                background = '#CE626200' if name == '赛博霓虹' else '#00000000'
                 self.assertEqual(style['background_color'], background)
                 self.assertEqual(style['blend_mode'], 'SrcOver')
                 self.assertEqual(style['outline_blend_mode'], 'SrcOver')
