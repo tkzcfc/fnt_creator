@@ -8,17 +8,25 @@ on:
         type: choice
         required: true
         default: all
-        options:
-          - all
-          - linux
-          - macos
-          - windows
-          - custom
+        options: [all, linux, macos, windows, custom]
       targets:
         description: '仅 custom：逗号分隔，如 macos-arm64,windows-x64；也支持 linux/macos/windows'
         type: string
-        required: false
         default: ''
+  workflow_call:
+    inputs:
+      matrix:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   prepare:
@@ -28,15 +36,21 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - name: Select platforms
         id: select
         env:
-          BUILD_PLATFORM: ${{ inputs.platform }}
+          BUILD_PLATFORM: ${{ inputs.platform || 'all' }}
           BUILD_TARGETS: ${{ inputs.targets }}
+          RELEASE_MATRIX: ${{ inputs.matrix }}
         run: |
-          matrix="$(python3 tools/build_matrix.py --platform "$BUILD_PLATFORM" --targets "$BUILD_TARGETS")"
+          if [ -n "$RELEASE_MATRIX" ]; then
+            matrix="$RELEASE_MATRIX"
+          else
+            matrix="$(python3 tools/build_matrix.py --platform "$BUILD_PLATFORM" --targets "$BUILD_TARGETS")"
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "$matrix"
 
   build:
     needs: prepare
@@ -45,31 +59,45 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+      TARGET_NAME: ${{ matrix.name }}
+      CMAKE_ARGS: ${{ matrix.cmake_args }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Read build version
+        shell: bash
+        run: |
+          if [ -z "$RELEASE_VERSION" ]; then
+            RELEASE_VERSION="$(cat VERSION)"
+          fi
+          echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libgl-dev libfontconfig-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
-
       - name: Cache skia
         uses: actions/cache@v4
         with:
           path: build/_deps/skia_pack-subbuild/skia_pack-populate-prefix/src
           key: skia-m116-47d3027-1-${{ matrix.name }}
-
       - name: Configure (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-
+        shell: bash
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFNT_CREATOR_VERSION="$RELEASE_VERSION"
       - name: Configure
         if: runner.os != 'Linux'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
-
+        shell: bash
+        # CMAKE_ARGS contains only the fixed arguments in tools/build_matrix.py.
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFNT_CREATOR_VERSION="$RELEASE_VERSION" $CMAKE_ARGS
       - name: Build
         shell: bash
         run: |
@@ -81,7 +109,6 @@ jobs:
           grep -n -C 3 -E 'error:|error [A-Z]+[0-9]+' build/build.log || true
           echo "::endgroup::"
           exit 1
-
       - name: Upload build log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -89,27 +116,18 @@ jobs:
           name: build-log-${{ matrix.name }}
           path: build/build.log
           if-no-files-found: ignore
-
-      # 用示例配置实际生成一次字体（交叉编译的目标无法在当前机器上运行）
-      - name: Smoke test
-        if: ${{ !matrix.cross }}
+      - name: Package portable ZIP
         shell: bash
         run: |
-          exe="$PWD/build/Bin/Release/fnt_creator"
-          [ -f "$exe.exe" ] && exe="$exe.exe"
-          cd example
-          rm -f out.fnt out.png
-          "$exe" config.json
-          test -s out.fnt
-          test -s out.png
-          head -n 3 out.fnt
-
+          python tools/package_release.py --binary-dir build/Bin/Release \
+            --version "$RELEASE_VERSION" --target "$TARGET_NAME" --source-sha "$SOURCE_SHA"
+      - name: Smoke test packaged executable
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: python tools/smoke_release.py --archive "dist/fnt_creator-v$RELEASE_VERSION-$TARGET_NAME.zip" --version "$RELEASE_VERSION"
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: fnt_creator-${{ matrix.name }}
-          path: |
-            build/Bin/Release/fnt_creator
-            build/Bin/Release/fnt_creator.exe
-            build/Bin/Release/presets/
+          path: dist/*.zip
           if-no-files-found: error

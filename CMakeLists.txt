@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(fnt_creator C CXX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _default_version LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+if(NOT DEFINED FNT_CREATOR_VERSION)
+    set(FNT_CREATOR_VERSION "${_default_version}")
+endif()
+if(NOT FNT_CREATOR_VERSION MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+    message(FATAL_ERROR "Invalid FNT_CREATOR_VERSION: ${FNT_CREATOR_VERSION}")
+endif()
+project(fnt_creator VERSION ${FNT_CREATOR_VERSION} LANGUAGES C CXX)
+configure_file(cmake/Version.h.in generated/Version.h @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,6 +84,7 @@ add_executable(${APP_NAME} ${APP_SOURCES} ${VENDORS_SOURCES})
 target_compile_definitions(${APP_NAME} PRIVATE IMGUI_USE_WCHAR32)
 
 target_include_directories(${APP_NAME} PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/generated"
     3rd/glad/include/
     3rd/glm/
     3rd/stb/
@@ -243,6 +253,9 @@ if(FNT_CREATOR_BUILD_TESTS)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME release_pipeline
+            COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/tools -p test_release.py)
+        set_tests_properties(release_pipeline PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
         add_test(NAME text_source_cli
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_text_source_cli.py
                 $<TARGET_FILE:fnt_creator>)

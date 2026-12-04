@@ -1,0 +1,99 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: '版本递增方式（首次 patch 发布为 0.0.1）'
+        type: choice
+        default: patch
+        options: [patch, minor, major]
+      windows_x64:
+        description: 'Windows x64'
+        type: boolean
+        default: true
+      windows_arm64:
+        description: 'Windows ARM64'
+        type: boolean
+        default: false
+      macos_arm64:
+        description: 'macOS Apple Silicon'
+        type: boolean
+        default: false
+      macos_x64:
+        description: 'macOS Intel x64'
+        type: boolean
+        default: false
+      linux_x64:
+        description: 'Linux x64'
+        type: boolean
+        default: false
+      linux_arm64:
+        description: 'Linux ARM64'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Serialize version allocation across every branch. Never cancel a running release.
+concurrency:
+  group: fnt-creator-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test release helpers
+        run: python3 -m unittest discover -s tools -p 'test_*release*.py'
+      - name: Plan release
+        id: plan
+        env:
+          RELEASE_WINDOWS_X64: ${{ inputs.windows_x64 }}
+          RELEASE_WINDOWS_ARM64: ${{ inputs.windows_arm64 }}
+          RELEASE_MACOS_ARM64: ${{ inputs.macos_arm64 }}
+          RELEASE_MACOS_X64: ${{ inputs.macos_x64 }}
+          RELEASE_LINUX_X64: ${{ inputs.linux_x64 }}
+          RELEASE_LINUX_ARM64: ${{ inputs.linux_arm64 }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+        run: python3 tools/release_version.py --bump "$RELEASE_BUMP"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      matrix: ${{ needs.prepare.outputs.matrix }}
+      version: ${{ needs.prepare.outputs.version }}
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+      RELEASE_MATRIX: ${{ needs.prepare.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fnt_creator-*
+          merge-multiple: true
+          path: release-assets
+      - name: Commit version, create tag and publish release assets
+        run: python3 tools/publish_release.py

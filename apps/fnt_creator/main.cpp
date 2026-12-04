@@ -6,6 +6,7 @@
 #include "FntGen.h"
 #include "Editor.h"
 #include "Utils.h"
+#include "Version.h"
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -40,6 +41,11 @@ GenerateConfig readConfig(const std::string& filename)
 
 int main(int argc, char* const argv[]) 
 {
+    if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
+    {
+        std::cout << "FNT Creator " << fnt_creator::version << '\n';
+        return EXIT_SUCCESS;
+    }
     bool showGUI = false;
     std::string configFileName;
     if (argc > 1)

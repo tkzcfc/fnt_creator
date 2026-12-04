@@ -1,6 +1,7 @@
 ﻿// 应用外壳、功能导航和工作区。项目参数控件在 EditorUI.cpp。
 #include "Editor.h"
 #include "Utils.h"
+#include "Version.h"
 
 #include <glad/glad.h>
 #include <imgui.h>
@@ -279,6 +280,7 @@ void Editor::imguiDraw()
     drawStatusBar();
     drawSaveAsPopup();
     drawOpenConfigPopups();
+    drawVersionPopup();
     ImGui::End();
     drawFontTools();
     drawAdditionalTools();
@@ -291,6 +293,7 @@ void Editor::drawApplicationHeader()
     const auto& io = ImGui::GetIO();
     const bool saveShortcut = (io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_S, false);
     bool saveAs = saveShortcut && io.KeyShift;
+    bool showVersion = false;
     bool save = saveShortcut && !io.KeyShift;
     if (ImGui::BeginMenuBar())
     {
@@ -370,6 +373,11 @@ void Editor::drawApplicationHeader()
             }
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu(tr("帮助###help_menu", "Help###help_menu")))
+        {
+            showVersion = ImGui::MenuItem(tr("版本…", "Version..."));
+            ImGui::EndMenu();
+        }
         const std::string title = m_configPath.empty() ? tr("未命名项目", "Untitled project") : pathToUtf8(m_configPath.filename());
         ensureGlyphs(title);
         ImGui::Dummy(ImVec2(ImGui::GetFontSize(), 0));
@@ -378,11 +386,25 @@ void Editor::drawApplicationHeader()
             ImGui::SetTooltip("%s", pathToUtf8(m_configPath).c_str());
         ImGui::EndMenuBar();
     }
+    if (showVersion)
+        ImGui::OpenPopup("###version_popup");
     const bool openShortcut = (io.KeyCtrl || io.KeySuper) && ImGui::IsKeyPressed(ImGuiKey_O, false);
     if (openShortcut)
         m_openConfigPopup = true;
     if (saveAs || (save && m_configPath.empty())) m_openSaveAs = true;
     else if (save) saveConfigTo(m_configPath);
+}
+
+void Editor::drawVersionPopup()
+{
+    if (ImGui::BeginPopupModal(tr("版本###version_popup", "Version###version_popup"), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted("FNT Creator");
+        ImGui::Text("%s: %s", tr("版本", "Version"), fnt_creator::version);
+        if (ImGui::Button(tr("关闭", "Close")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 }
 
 void Editor::drawOpenConfigPopups()

@@ -238,6 +238,18 @@ cmake --build build --config Release
 
 [GitHub Actions 构建流程](.github/workflows/build.yml) 支持 Linux、macOS 和 Windows 的 x64 / arm64，可按平台或自定义目标列表构建。Linux arm64 的 Skia 包使用 OpenGL ES，桌面 OpenGL 下会回退到 CPU。
 
+## 版本与发布
+
+编辑器「帮助 → 版本」或 `fnt_creator --version` 显示软件版本。源码版本记录在根目录 `VERSION`，初始值为 `0.0.0`；本地构建默认读取此文件，也可通过 `-DFNT_CREATOR_VERSION=1.2.3` 覆盖。
+
+将工作流合入仓库默认分支后，在 **Actions → release → Run workflow** 选择源码分支、版本递增方式和平台：默认只勾选 Windows x64，六个平台可任意组合，至少选择一个。`patch` 首次生成 `0.0.1`，也支持 `minor`、`major`；基于 `VERSION` 与所有正式 `vX.Y.Z` tag 中的最高版本递增。
+
+所有所选平台构建、打包成功后，工作流自动提交 `VERSION`，原子推送该提交与版本 tag，再创建对应的 GitHub Release。例如 `v0.0.1` 的附件仅属于该版本，不会覆盖其他版本。每个平台一个 `fnt_creator-v0.0.1-windows-x64.zip` 形式的完整 ZIP，另附 `SHA256SUMS`。ZIP 包含程序、语言文件、预设示例、示例工程与字体、使用说明、第三方许可和构建信息。普通 build 工作流也提供完整 ZIP artifact。
+
+发布过程串行执行，不覆盖已有 tag；若构建期间源码分支变化，发布停止，需要从最新提交重新运行。`BUILD-INFO.json` 的 `source_commit` 记录实际构建的源码提交；tag 指向在其基础上仅更新 `VERSION` 的提交。可运行目标会从 ZIP 解压后校验版本并实际导出示例；macOS x64 和 Windows ARM64 为交叉编译，跳过运行检查。macOS 当前分发普通可执行文件，不含 `.app`、签名或公证。
+
+发布任务需要仓库允许 `GITHUB_TOKEN` 写入 contents，目标分支规则也须允许工作流提交 `VERSION`。若推送成功后 Release 上传失败，可在同一次运行中重试失败的 publish job，继续上传草稿；已公开版本不会被覆盖。Linux 仍需系统 OpenGL、Fontconfig、X11 等运行依赖，详见包内 `START-HERE.txt`。
+
 ## 验证与测试
 
 ```bash

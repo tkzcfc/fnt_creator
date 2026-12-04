@@ -106,6 +106,7 @@ private:
 	void savePreferences();
 	void setLanguage(const std::string& language);
 	void drawApplicationHeader();
+	void drawVersionPopup();
 	void drawOpenConfigPopups();
 	void drawNavigation();
 	void drawWorkspace();

@@ -1,0 +1,6 @@
+#pragma once
+
+namespace fnt_creator
+{
+    inline constexpr const char* version = "@FNT_CREATOR_VERSION@";
+}

@@ -1,2 +1,5 @@
 build/
 .vscode/
+dist/
+release-assets/
+__pycache__/

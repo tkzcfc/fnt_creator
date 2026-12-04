@@ -238,6 +238,18 @@ The executable and the `resources/presets/` example directory are written to `bu
 
 The [GitHub Actions workflow](.github/workflows/build.yml) builds Linux, macOS, and Windows targets for x64 / arm64, selected by platform or a custom target list. The Linux arm64 Skia package uses OpenGL ES and falls back to CPU rendering under desktop OpenGL.
 
+## Versions and releases
+
+Use **Help → Version** or `fnt_creator --version` to see the application version. Source builds read the root `VERSION` file (initially `0.0.0`); `-DFNT_CREATOR_VERSION=1.2.3` overrides it.
+
+Once the workflows are on the default branch, use **Actions → release → Run workflow**. Select a source branch, `patch` / `minor` / `major`, and one or more of the six platform checkboxes. Only Windows x64 is selected by default. Versions advance from the highest of `VERSION` and all stable `vX.Y.Z` tags; the first patch release is `0.0.1`.
+
+After every selected target builds and packages successfully, the workflow commits `VERSION`, atomically pushes the commit and version tag, and publishes a GitHub Release attached to that tag. Each version keeps its own attachments: one complete ZIP per platform, such as `fnt_creator-v0.0.1-windows-x64.zip`, plus `SHA256SUMS`. Packages include the executable, locales, example presets, example projects and font, documentation, third-party notices, and build information. The ordinary build workflow also uploads complete ZIP artifacts.
+
+Releases run serially and never replace existing tags. If the source branch advances during a build, publishing stops; start a new release from the latest commit. `BUILD-INFO.json` records the actual source commit; the tag points to a child commit changing only `VERSION`. Native targets run the extracted executable and export an example. Cross-compiled macOS x64 and Windows ARM64 skip execution checks. macOS currently ships an executable, without an app bundle, signing, or notarization.
+
+The publish job requires `GITHUB_TOKEN` contents write access and branch rules permitting its version commit. If an upload fails after the push, retry the failed publish job in the same workflow run to resume the draft. Public assets are never overwritten. Linux still requires system OpenGL, Fontconfig and X11 libraries; see `START-HERE.txt` in the package.
+
 ## Validation and tests
 
 ```bash
