@@ -88,16 +88,16 @@ void Editor::drawStyleSection(bool& refresh)
             refreshPresets();
         if (m_styleBeforePreset)
         {
-            if (ImGui::Button(tr("恢复试用预设前的效果", "Restore effect before trying presets")))
+            if (ImGui::Button(tr("恢复试用预设前的效果与间距", "Restore effects and spacing before presets")))
             {
-                style = *m_styleBeforePreset;
+                m_styleBeforePreset->applyTo(m_config);
                 m_styleBeforePreset.reset();
                 m_currentPreset = -1;
                 markChanged();
             }
         }
-        ImGui::TextWrapped("%s", tr("风格替换文字填充、描边、阴影和混合模式；文字内容、字体列表和排版设置保持不变。可在「效果预设」保存自己的风格。",
-            "A style replaces fill, outlines, shadows and blending. Characters, font lists and spacing stay as configured. Save your own style in Effect presets."));
+        ImGui::TextWrapped("%s", tr("风格替换文字填充、描边、阴影和混合模式，并应用预设包含的字距行距。可在「效果预设」保存当前效果与间距。",
+            "A style replaces fill, outlines, shadows and blending, and applies any spacing included in the preset. Save the current effects and spacing in Effect presets."));
         return;
     }
 

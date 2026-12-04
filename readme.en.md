@@ -115,7 +115,7 @@ Use absolute paths if the launch directory is uncertain. When saving a project i
 
 ## Character mappings and font directories
 
-Edit mappings under **Content & fonts**, or add `character_mappings` to a page:
+Under **Content & fonts → Character rendering mappings**, mappings appear in a scrollable table with a fixed height. Search by source character, replacement text, font, or Unicode code point. Click a row to edit text and override fonts in a dialog; click **Apply mappings** to apply additions, edits, or deletions. Alternatively, add `character_mappings` to a page:
 
 ```json
 {
@@ -171,7 +171,7 @@ Export pixel inspection limits each PNG and that page's cumulative glyph-cell sc
 | Inspect anchors | **Anchor** for coordinates and the grid; drag the yellow cross or Alt-drag the text |
 | Select the renderer | **Settings → Renderer**; CPU is used if GPU rendering is unavailable or the atlas is too large |
 
-Applying a preset replaces only `text_style`, keeping characters, font lists, and output settings. One-click styles can preserve the current font size. The editor dynamically loads user presets from `resources/presets/` beside the executable and remains compatible with `presets/` beside a project config. Preset JSON can optionally set `name_zh` and `name_en` for localized display names; presets saved by the editor use the entered name for both languages. Quick composer settings remain a draft until applied; use **Expert mode** for complex gradients and layered shadows.
+Applying a preset replaces `text_style` and applies character spacing, line spacing, vertical offset, and mapping spacing from its optional `spacing` object. Older presets without `spacing` keep the current layout. Saving a preset includes the current effects and spacing; restoring the effects from before trying presets also restores any spacing they replaced. Characters, font lists, and output settings are kept. One-click styles can preserve the current font size. The editor dynamically loads user presets from `resources/presets/` beside the executable and remains compatible with `presets/` beside a project config. Preset JSON can optionally set `name_zh` and `name_en` for localized display names; presets saved by the editor use the entered name for both languages. Quick composer settings remain a draft until applied; use **Expert mode** for complex gradients and layered shadows.
 
 Language and panel layout are stored in the system user configuration directory, separately from the font project. English and Simplified Chinese are built into the editor; optional `resources/locales/en.json` and `zh.json` files override matching built-in strings, while omitted entries keep their built-in text. The UI uses an available system CJK font; override it with `FNT_CREATOR_UI_FONT` if needed. See [`resources/locales/README.md`](resources/locales/README.md) to add another UI language with one UTF-8 JSON file. Untranslated entries fall back to English, and builds copy locale files to `locales/` beside the executable.
 

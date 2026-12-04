@@ -22,6 +22,8 @@ namespace
         std::vector<CharacterMapping> rows;
         std::string original;
         bool edited = false;
+        ImGuiTextFilter filter;
+        int selectedRow = -1;
     };
 
     std::string fontSettingsKey(const PageConfig& page)
@@ -126,81 +128,248 @@ void Editor::drawCharacterMappings(bool& refresh)
     {
         draft.rows = page.character_mappings;
         draft.original = key;
+        draft.selectedRow = -1;
     }
-    if (m_focusMapping != 0) ImGui::SetNextItemOpen(true);
+    const bool focusMapping = m_focusMapping != 0;
+    if (focusMapping) ImGui::SetNextItemOpen(true);
     if (!ImGui::CollapsingHeader(tr("单字渲染映射", "Character rendering mappings"))) return;
-    ImGui::TextWrapped("%s", tr("单个源字符可渲染为多个字符，例如 A → 😊 或 Hello。字体按“映射字体 → 本页字体 → 系统”顺序逐字查找。替换文本留空时保留原字符。",
-        "Render one source character as another character or several characters, e.g. A to Hello. Each rendered character uses mapping fonts, page fonts, then system fallback. Leave replacement empty to keep the source character."));
-    ImGui::TextDisabled("%s", tr("编辑为草稿，点击“应用映射”后生效。", "Changes remain drafts until Apply mappings."));
-    int removeRow = -1;
-    for (size_t i = 0; i < draft.rows.size(); ++i)
+    if (focusMapping) ImGui::SetScrollHereY(0.3f);
+    ImGui::TextDisabled("%s", tr("点击行编辑替换文本和后备字体", "Click a row to edit text and fonts"));
+    helpMarker("单个源字符可渲染为多个字符，例如 A → Hello。点击列表中的映射编辑替换文本和后备字体。字体按“映射字体 → 本页字体 → 系统”顺序查找；替换文本留空时保留原字符。所有编辑均为草稿，点击“应用映射”后生效。",
+        "Render one source character as one or more characters, e.g. A to Hello. Click a row to edit replacement text and override fonts. Fonts are tried in mapping, page, then system order. Empty replacements keep the source character. Changes remain drafts until Apply mappings.");
+
+    bool openEditor = false;
+    if (focusMapping)
     {
-        auto& mapping = draft.rows[i];
-        ImGui::PushID((int)i);
-        ImGui::Separator();
-        ImGui::Text(tr("映射 %d", "Mapping %d"), (int)i + 1);
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("删除映射", "Remove mapping"))) removeRow = (int)i;
-        ensureGlyphs(mapping.character);
-        ensureGlyphs(mapping.text);
-        uint32_t focused = 0;
-        if (m_focusMapping != 0 && font_tools::singleCodepoint(mapping.character, focused) && focused == m_focusMapping)
+        for (size_t i = 0; i < draft.rows.size(); ++i)
         {
-            ImGui::SetScrollHereY(0.3f);
-            ImGui::SetKeyboardFocusHere();
-            m_focusMapping = 0;
+            uint32_t cp = 0;
+            if (font_tools::singleCodepoint(draft.rows[i].character, cp) && cp == m_focusMapping)
+            {
+                draft.selectedRow = (int)i;
+                draft.filter.Clear();
+                openEditor = true;
+                break;
+            }
         }
-        draft.edited |= ImGui::InputText(tr("源字符", "Source character"), &mapping.character);
-        draft.edited |= ImGui::InputText(tr("替换文本", "Replacement text"), &mapping.text);
-        uint32_t cp = 0;
-        if (!font_tools::singleCodepoint(mapping.character, cp) || cp == 0 || cp == '\n' || cp == '\r')
-            ImGui::TextColored(ImVec4(1, .5f, .4f, 1), "%s", tr("请输入恰好一个有效字符。", "Enter exactly one valid character."));
-        ImGui::TextDisabled("%s", tr("该字的后备字体（可填字体名、路径、目录或通配符）", "Override fonts (family, file, directory or glob)"));
-        int removeFont = -1;
-        int moveFont = -1;
-        for (size_t j = 0; j < mapping.fonts.size(); ++j)
-        {
-            ImGui::PushID((int)j);
-            ImGui::BeginDisabled(j == 0);
-            if (ImGui::SmallButton("^")) moveFont = (int)j;
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            ensureGlyphs(mapping.fonts[j]);
-            ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 4.5f);
-            draft.edited |= ImGui::InputText("##mapping_font", &mapping.fonts[j]);
-            ImGui::SameLine();
-            if (ImGui::SmallButton(tr("删除", "Remove"))) removeFont = (int)j;
-            ImGui::PopID();
-        }
-        if (moveFont > 0)
-        {
-            std::swap(mapping.fonts[moveFont], mapping.fonts[moveFont - 1]);
-            draft.edited = true;
-        }
-        if (removeFont >= 0)
-        {
-            mapping.fonts.erase(mapping.fonts.begin() + removeFont);
-            draft.edited = true;
-        }
-        if (ImGui::SmallButton(tr("添加后备字体", "Add override font")))
-        {
-            mapping.fonts.emplace_back();
-            draft.edited = true;
-        }
-        ImGui::PopID();
+        m_focusMapping = 0;
     }
-    if (removeRow >= 0)
-    {
-        draft.rows.erase(draft.rows.begin() + removeRow);
-        draft.edited = true;
-    }
+
     if (ImGui::Button(tr("添加映射", "Add mapping")))
     {
         draft.rows.emplace_back();
+        draft.selectedRow = (int)draft.rows.size() - 1;
+        draft.filter.Clear();
         draft.edited = true;
+        openEditor = true;
     }
-    if (!draft.edited) return;
-    if (draft.original != key)
+    ImGui::SameLine();
+    ImGui::TextDisabled(tr("共 %zu 条%s", "%zu mappings%s"), draft.rows.size(),
+        draft.edited ? tr(" · 未应用", " - unapplied") : "");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputTextWithHint("##mapping_filter", tr("搜索字符、替换文本、字体或 U+ 编码", "Search character, text, font or U+ code"),
+        draft.filter.InputBuf, IM_ARRAYSIZE(draft.filter.InputBuf)))
+        draft.filter.Build();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr("也可搜索 U+0041 等 Unicode 编码。清空搜索可显示全部映射。",
+            "Unicode labels such as U+0041 are searchable. Clear the search to show all mappings."));
+
+    std::unordered_map<uint32_t, size_t> sourceCounts;
+    for (const auto& mapping : draft.rows)
+    {
+        uint32_t cp = 0;
+        if (font_tools::singleCodepoint(mapping.character, cp)) ++sourceCounts[cp];
+    }
+    const auto rowValid = [&](const CharacterMapping& mapping) {
+        uint32_t cp = 0;
+        return font_tools::singleCodepoint(mapping.character, cp) && cp != 0 && cp != '\n' && cp != '\r' &&
+            sourceCounts[cp] == 1 && mapping.text.find_first_of("\r\n") == std::string::npos &&
+            mapping.text.find('\0') == std::string::npos;
+    };
+    std::vector<int> visibleRows;
+    for (size_t i = 0; i < draft.rows.size(); ++i)
+    {
+        if (!draft.filter.IsActive())
+        {
+            visibleRows.push_back((int)i);
+            continue;
+        }
+        const auto& mapping = draft.rows[i];
+        std::string search = mapping.character + '\n' + mapping.text;
+        uint32_t cp = 0;
+        if (font_tools::singleCodepoint(mapping.character, cp)) search += '\n' + font_tools::unicodeLabel(cp);
+        for (const auto& font : mapping.fonts) search += '\n' + font;
+        if (draft.filter.PassFilter(search.c_str())) visibleRows.push_back((int)i);
+    }
+    const float unit = ImGui::GetFontSize();
+    const float rowHeight = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2;
+    const float listHeight = rowHeight * 8 + ImGui::GetStyle().WindowPadding.y;
+    const auto tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+        ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY | ImGuiTableFlags_NoSavedSettings;
+    if (ImGui::BeginTable("##mapping_list", 3, tableFlags, ImVec2(0, listHeight)))
+    {
+        ImGui::TableSetupColumn(tr("源字符", "Source"), ImGuiTableColumnFlags_WidthFixed, unit * 4.2f);
+        ImGui::TableSetupColumn(tr("替换文本", "Replacement"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(tr("字体", "Fonts"), ImGuiTableColumnFlags_WidthFixed, unit * 4.2f);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        if (visibleRows.empty())
+        {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", draft.rows.empty() ? tr("还没有映射", "No mappings") : tr("没有匹配项", "No matches"));
+        }
+        ImGuiListClipper clipper;
+        clipper.Begin((int)visibleRows.size(), rowHeight);
+        if (openEditor)
+        {
+            const auto selected = std::find(visibleRows.begin(), visibleRows.end(), draft.selectedRow);
+            if (selected != visibleRows.end())
+            {
+                const int index = (int)std::distance(visibleRows.begin(), selected);
+                clipper.ForceDisplayRangeByIndices(index, index + 1);
+            }
+        }
+        while (clipper.Step())
+        {
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+            {
+                const int index = visibleRows[row];
+                const auto& mapping = draft.rows[index];
+                ImGui::PushID(index);
+                ImGui::TableNextRow(0, rowHeight);
+                ImGui::TableNextColumn();
+                std::string source = mapping.character.empty() ? tr("未设置", "Unset") : mapping.character;
+                std::replace(source.begin(), source.end(), '\n', ' ');
+                std::replace(source.begin(), source.end(), '\r', ' ');
+                ensureGlyphs(source);
+                if (!rowValid(mapping)) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, .5f, .4f, 1));
+                if (ImGui::Selectable((source + "##mapping").c_str(), draft.selectedRow == index,
+                    ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowItemOverlap))
+                {
+                    draft.selectedRow = index;
+                    openEditor = true;
+                }
+                if (!rowValid(mapping)) ImGui::PopStyleColor();
+                if (openEditor && draft.selectedRow == index) ImGui::SetScrollHereY();
+                if (ImGui::IsItemHovered())
+                {
+                    uint32_t cp = 0;
+                    const std::string code = font_tools::singleCodepoint(mapping.character, cp) ? font_tools::unicodeLabel(cp) : "";
+                    ImGui::BeginTooltip();
+                    ImGui::PushTextWrapPos(unit * 28);
+                    if (!code.empty()) ImGui::TextUnformatted(code.c_str());
+                    ensureGlyphs(mapping.text);
+                    ImGui::TextWrapped("%s", mapping.text.empty() ? tr("保留原字符", "Keep original character") : mapping.text.c_str());
+                    if (!rowValid(mapping)) ImGui::TextUnformatted(tr("请检查源字符是否唯一、替换文本是否含换行。", "Check the source is unique and replacements have no line breaks."));
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndTooltip();
+                }
+                ImGui::TableNextColumn();
+                std::string replacement = mapping.text;
+                std::replace(replacement.begin(), replacement.end(), '\n', ' ');
+                std::replace(replacement.begin(), replacement.end(), '\r', ' ');
+                ensureGlyphs(replacement);
+                if (replacement.empty()) ImGui::TextDisabled("%s", tr("保留原字", "Original"));
+                else ImGui::TextUnformatted(replacement.c_str());
+                ImGui::TableNextColumn();
+                if (mapping.fonts.empty()) ImGui::TextDisabled("%s", tr("本页", "Page"));
+                else ImGui::Text(tr("%zu 个", "%zu"), mapping.fonts.size());
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
+    if (draft.filter.IsActive())
+        ImGui::TextDisabled(tr("显示 %zu / %zu 条", "Showing %zu / %zu"), visibleRows.size(), draft.rows.size());
+
+    const char* editorTitle = tr("编辑字符映射###mapping_editor", "Edit character mapping###mapping_editor");
+    if (openEditor) ImGui::OpenPopup(editorTitle);
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(std::min(viewport->WorkSize.x * .9f, unit * 40), 0), ImGuiCond_Appearing);
+    bool editorOpen = true;
+    if (ImGui::BeginPopupModal(editorTitle, &editorOpen, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        if (draft.selectedRow >= 0 && draft.selectedRow < (int)draft.rows.size())
+        {
+            auto& mapping = draft.rows[draft.selectedRow];
+            ImGui::TextDisabled(tr("映射 %d / %zu · 修改暂存为草稿", "Mapping %d / %zu - changes remain drafts"),
+                draft.selectedRow + 1, draft.rows.size());
+            ImGui::Spacing();
+            ImGui::TextUnformatted(tr("源字符", "Source character"));
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (openEditor) ImGui::SetKeyboardFocusHere();
+            ensureGlyphs(mapping.character);
+            draft.edited |= ImGui::InputText("##mapping_source", &mapping.character);
+            uint32_t cp = 0;
+            const bool sourceValid = font_tools::singleCodepoint(mapping.character, cp) && cp != 0 && cp != '\n' && cp != '\r';
+            if (!sourceValid)
+                ImGui::TextColored(ImVec4(1, .5f, .4f, 1), "%s", tr("请输入恰好一个有效字符。", "Enter exactly one valid character."));
+            else if (std::count_if(draft.rows.begin(), draft.rows.end(), [&](const auto& other) { return other.character == mapping.character; }) > 1)
+                ImGui::TextColored(ImVec4(1, .5f, .4f, 1), "%s", tr("该源字符已有映射。", "This source character already has a mapping."));
+            ImGui::TextUnformatted(tr("替换文本", "Replacement text"));
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ensureGlyphs(mapping.text);
+            draft.edited |= ImGui::InputTextWithHint("##mapping_text", tr("留空保留原字符", "Leave empty to keep the original character"), &mapping.text);
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextUnformatted(tr("该字的后备字体", "Override fonts"));
+            helpMarker("可填字体名、文件路径、目录或通配符。按列表顺序查找，再尝试本页字体和系统字体。",
+                "Use a family name, file, directory or glob. Fonts are tried in this order, then page fonts and system fallback.");
+            int removeFont = -1;
+            int moveFont = -1;
+            ImGui::BeginChild("##mapping_fonts", ImVec2(0, ImGui::GetFrameHeightWithSpacing() * 4), true);
+            if (mapping.fonts.empty())
+                ImGui::TextDisabled("%s", tr("使用本页字体与系统后备字体", "Use page fonts and system fallback"));
+            for (size_t j = 0; j < mapping.fonts.size(); ++j)
+            {
+                ImGui::PushID((int)j);
+                ImGui::BeginDisabled(j == 0);
+                if (ImGui::ArrowButton("##up", ImGuiDir_Up)) moveFont = (int)j;
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ensureGlyphs(mapping.fonts[j]);
+                const float removeWidth = ImGui::CalcTextSize(tr("删除", "Remove")).x + ImGui::GetStyle().FramePadding.x * 2;
+                ImGui::SetNextItemWidth(-removeWidth - ImGui::GetStyle().ItemSpacing.x);
+                draft.edited |= ImGui::InputText("##mapping_font", &mapping.fonts[j]);
+                ImGui::SameLine();
+                if (ImGui::Button(tr("删除", "Remove"))) removeFont = (int)j;
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            if (moveFont > 0)
+            {
+                std::swap(mapping.fonts[moveFont], mapping.fonts[moveFont - 1]);
+                draft.edited = true;
+            }
+            if (removeFont >= 0)
+            {
+                mapping.fonts.erase(mapping.fonts.begin() + removeFont);
+                draft.edited = true;
+            }
+            if (ImGui::Button(tr("添加后备字体", "Add override font")))
+            {
+                mapping.fonts.emplace_back();
+                draft.edited = true;
+            }
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (ImGui::Button(tr("完成编辑", "Done editing"))) ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            if (ImGui::Button(tr("删除此映射", "Delete mapping")))
+            {
+                draft.rows.erase(draft.rows.begin() + draft.selectedRow);
+                draft.selectedRow = -1;
+                draft.edited = true;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        else ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (draft.edited && draft.original != key)
         ImGui::TextWrapped("%s", tr("配置已更新；可重新载入映射，或应用当前草稿。", "Configuration changed; reload mappings or apply this draft."));
     std::unordered_set<uint32_t> sources;
     bool valid = true;
@@ -211,7 +380,7 @@ void Editor::drawCharacterMappings(bool& refresh)
         valid &= sources.insert(cp).second;
         valid &= mapping.text.find_first_of("\r\n") == std::string::npos && mapping.text.find('\0') == std::string::npos;
     }
-    ImGui::BeginDisabled(!valid);
+    ImGui::BeginDisabled(!draft.edited || !valid);
     if (ImGui::Button(tr("应用映射", "Apply mappings")))
     {
         // Ignore empty optional font rows instead of serializing a draft placeholder.
@@ -224,14 +393,18 @@ void Editor::drawCharacterMappings(bool& refresh)
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(!draft.edited);
     if (ImGui::Button(tr("重新载入", "Reload mappings")))
     {
         draft.rows = page.character_mappings;
         draft.original = key;
         draft.edited = false;
+        draft.selectedRow = -1;
     }
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("%s", tr("点击行编辑；应用后生效。", "Click a row to edit; apply to update the project."));
     if (!valid)
-        ImGui::TextWrapped("%s", tr("每个源字符须唯一；替换文本不能包含换行。", "Each source must be one unique character; replacements must not contain line breaks."));
+        ImGui::TextWrapped("%s", tr("红色项需要修正：源字符须唯一，替换文本不能包含换行。", "Fix the red rows: sources must be unique characters; replacements must not contain line breaks."));
 }
 
 void Editor::editCharacterMapping(int pageIndex, uint32_t codepoint)

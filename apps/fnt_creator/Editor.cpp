@@ -971,7 +971,7 @@ void Editor::refreshPresets()
         names.insert(entry.name);
         refreshed.push_back(std::move(entry));
     }
-    std::set<std::string> builtinStyleSignatures;
+    std::set<std::string> builtinPresetSignatures;
     for (const auto& builtin : editor_presets::all())
     {
         PresetFile preset;
@@ -979,7 +979,7 @@ void Editor::refreshPresets()
         if (loadJsonString(builtin.json, preset, &ignoredError))
         {
             normalizeTextStyle(preset.text_style);
-            builtinStyleSignatures.insert(toJsonString(preset.text_style));
+            builtinPresetSignatures.insert(toJsonString(preset.text_style) + toJsonString(preset.spacing));
         }
     }
 
@@ -1017,7 +1017,7 @@ void Editor::refreshPresets()
                 // Older releases shipped built-in JSON files beside the
                 // executable. Keep customized legacy files, but avoid showing
                 // the unchanged copies next to the compiled-in catalog.
-                if (builtinStyleSignatures.count(toJsonString(style)) != 0)
+                if (builtinPresetSignatures.count(toJsonString(style) + toJsonString(metadata.spacing)) != 0)
                     continue;
             }
             const std::string& localized = (m_language == "zh" && m_chinese) ? metadata.name_zh : metadata.name_en;
@@ -1089,10 +1089,15 @@ void Editor::applyPreset(size_t index)
     }
     normalizeTextStyle(preset.text_style);
 
-    // 连续试用多个预设时，记住第一次应用之前的效果，用来恢复
+    // Remember the original style and, when first needed, the original spacing.
     if (!m_styleBeforePreset)
-        m_styleBeforePreset = m_config.text_style;
-    m_config.text_style = preset.text_style;
+    {
+        m_styleBeforePreset.emplace();
+        m_styleBeforePreset->text_style = m_config.text_style;
+    }
+    if (preset.spacing && !m_styleBeforePreset->spacing)
+        m_styleBeforePreset->spacing = PresetSpacing::fromConfig(m_config);
+    preset.applyTo(m_config);
     m_currentPreset = (int)index;
     markChanged();
     setMessage(stringFormat(tr("已应用预设：%s", "Applied preset: %s"), entry.name.c_str()), false);
@@ -1131,6 +1136,7 @@ void Editor::saveCurrentAsPreset(bool overwrite)
 
     PresetFile preset;
     preset.text_style = m_config.text_style;
+    preset.spacing = PresetSpacing::fromConfig(m_config);
     preset.name_zh = name;
     preset.name_en = name;
     std::string error;

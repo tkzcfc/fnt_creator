@@ -1417,6 +1417,15 @@ namespace editor_presets
             "cyber_neon", "赛博霓虹", "Cyber Neon",
             R"FNT_PRESET(
             {
+                "spacing": {
+                    "auto_spacing": false,
+                    "glyph_padding_xadvance": 14,
+                    "auto_line_height": false,
+                    "line_spacing": 0,
+                    "glyph_padding_yadvance": 0,
+                    "mapping_effect_scope": "per_character",
+                    "mapping_text_spacing": 0
+                },
                 "text_style": {
                     "font_size": 40,
                     "color": "#FFFFFFFF",

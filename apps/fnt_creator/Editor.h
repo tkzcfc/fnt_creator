@@ -10,6 +10,7 @@
 #include <vector>
 #include "Texture.h"
 #include "Common.h"
+#include "EffectPreset.h"
 #include "FntGen.h"
 #include "EditorIO.h"
 #include "EffectComposer.h"
@@ -23,15 +24,6 @@ struct GLFWwindow;
 struct EditorFontToolsState;
 struct EditorDiagnosticsState;
 namespace editor_extra_tools { class Windows; }
-
-// 预设文件保存效果及可选的本地化显示名；完整项目文件仍可作为预设读取。
-struct PresetFile
-{
-	std::string name_zh;
-	std::string name_en;
-	TextStyle text_style;
-};
-AJSON(PresetFile, name_zh, name_en, text_style);
 
 // 应用偏好与字体项目配置独立保存。
 struct EditorPreferences
@@ -285,7 +277,7 @@ private:
 	EffectComposerState m_effectComposer;
 	std::vector<editor_io::PresetEntry> m_presets;
 	int m_currentPreset = -1;
-	std::optional<TextStyle> m_styleBeforePreset;
+	std::optional<PresetFile> m_styleBeforePreset;
 	std::string m_newPresetName;
 	bool m_presetOverwritePending = false;
 

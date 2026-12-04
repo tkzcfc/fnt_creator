@@ -160,6 +160,17 @@ if(FNT_CREATOR_BUILD_TESTS)
     endif()
     add_test(NAME effect_composer COMMAND fnt_effect_composer_tests)
 
+    add_executable(fnt_effect_preset_tests
+        tools/test_effect_preset.cpp
+        apps/fnt_creator/BuiltinPresets.cpp
+    )
+    target_include_directories(fnt_effect_preset_tests PRIVATE apps/fnt_creator)
+    target_link_libraries(fnt_effect_preset_tests PRIVATE skia)
+    if(MSVC)
+        target_compile_options(fnt_effect_preset_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME effect_preset COMMAND fnt_effect_preset_tests)
+
     add_executable(fnt_label_preview_tests
         tools/test_label_preview.cpp
         apps/fnt_creator/LabelPreview.cpp

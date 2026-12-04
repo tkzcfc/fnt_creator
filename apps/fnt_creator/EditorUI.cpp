@@ -702,16 +702,16 @@ void Editor::drawPresetSection()
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("刷新", "Refresh")))
         refreshPresets();
-    helpMarker("选择预设只替换文字效果（text_style：字号、颜色、渐变、描边、阴影等），不改变页面、字体、字距和输出设置。"
+    helpMarker("选择预设会替换文字效果（text_style：字号、颜色、渐变、描边、阴影等），并应用预设包含的字距行距。旧预设没有 spacing 时保留当前间距。页面、字体和输出设置保持不变。"
                "内置风格编译在程序中；自定义风格从可执行文件旁 resources/presets/ 或配置文件旁 presets/ 动态读取。",
-               "Applying a preset only replaces text_style (size, colors, gradient, outline, shadows...). Pages, fonts, spacing and output are kept. "
+               "Applying a preset replaces text_style and its optional spacing settings. Older presets without spacing keep the current layout. Pages, fonts and output are kept. "
                "Built-in styles are compiled into the editor; custom JSON presets are loaded from resources/presets/ beside the executable or presets/ beside the config file.");
 
     if (m_styleBeforePreset)
     {
-        if (ImGui::Button(tr("恢复应用预设前的效果", "Restore the effect before applying presets")))
+        if (ImGui::Button(tr("恢复应用预设前的效果与间距", "Restore effects and spacing before presets")))
         {
-            m_config.text_style = *m_styleBeforePreset;
+            m_styleBeforePreset->applyTo(m_config);
             m_styleBeforePreset.reset();
             m_currentPreset = -1;
             markChanged();
@@ -722,12 +722,12 @@ void Editor::drawPresetSection()
     if (ImGui::InputTextWithHint("##preset_name", tr("预设名称", "Preset name"), &m_newPresetName))
         m_presetOverwritePending = false;
     ensureGlyphs(m_newPresetName);
-    if (ImGui::Button(tr("把当前效果保存为预设", "Save current effect as preset")))
+    if (ImGui::Button(tr("把当前效果与间距保存为预设", "Save effects and spacing as preset")))
         saveCurrentAsPreset(false);
     const std::string saveDir = pathToUtf8(presetSaveDir());
     ensureGlyphs(saveDir);
-    helpMarker("把当前的文字效果（text_style）保存到可执行文件旁的 resources/presets/，刷新后即可使用。",
-               "Save the current text_style into resources/presets/ beside the executable; refresh the list to use it.");
+    helpMarker("把当前的文字效果（text_style）和字距行距（spacing）保存到可执行文件旁的 resources/presets/，刷新后即可使用。",
+               "Save the current text_style and spacing into resources/presets/ beside the executable; refresh the list to use it.");
     ImGui::TextWrapped(tr("保存到：%s", "Saves to: %s"), saveDir.c_str());
 
     if (m_presetOverwritePending)
