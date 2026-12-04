@@ -87,8 +87,10 @@ jobs:
       - name: Cache skia
         uses: actions/cache@v4
         with:
-          path: build/_deps/skia_pack-subbuild/skia_pack-populate-prefix/src
-          key: skia-m116-47d3027-1-${{ matrix.name }}
+          # Cache only the archive. Restoring populate stamps without skia_pack-src
+          # makes FetchContent skip extraction and leaves SKIA_DIR missing.
+          path: build/_deps/skia_pack-subbuild/skia_pack-populate-prefix/src/*.zip
+          key: skia-archive-v2-m116-47d3027-1-${{ matrix.name }}
       - name: Configure (Linux)
         if: runner.os == 'Linux'
         shell: bash
